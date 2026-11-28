@@ -336,3 +336,219 @@ def test_the_notices_check_refuses_a_missing_license_block():
                     reason="needs the release's files under data/")
 def test_the_check_fails_on_an_empty_folder(tmp_path):
     assert O.main(["--check", "--out", str(tmp_path)]) == 1
+
+
+def test_the_card_only_upload_refuses_without_the_owners_word_or_a_matching_confirm(monkeypatch, tmp_path):
+    from research.release import upload_open_subset as U
+    from safeguards import restricted
+    monkeypatch.setattr(restricted, "restricted_words", lambda: set())
+    good = f"{U.REPO_ID}@{U.record_sha256()}"
+    for word, confirm, match in (("", good, "owner's word"),
+                                 ("yes", f"{U.REPO_ID}@{'0' * 64}", "--confirm")):
+        with pytest.raises(U.UploadRefused, match=match):
+            U.upload_card(word, confirm, tmp_path, api=_NoHub())
+
+
+def _hub_files(files: dict[str, bytes], U):
+    """A hub revision's siblings for the given files' bytes."""
+    import hashlib
+    from types import SimpleNamespace
+    out = []
+    for path, data in files.items():
+        lfs = SimpleNamespace(sha256=hashlib.sha256(data).hexdigest())
+        out.append(SimpleNamespace(rfilename=path, lfs=lfs if path.endswith(".parquet") else None,
+                                   blob_id=U.git_blob_id(data)))
+    return out
+
+
+PARENT, NEW = "a" * 40, "b" * 40
+
+
+class _CardHub:
+    """A stand-in hub for the card-only upload: main at PARENT holds
+    `before`; a commit makes NEW, which holds `before` with the files sent
+    and any `drift`, unless `skip` (the client found nothing to change)."""
+    def __init__(self, U, before, private=False, skip=False, drift=None, answer_sha=None,
+                 fail=None, oid=NEW):
+        self.U, self.before, self.private = U, before, private
+        self.skip, self.drift, self.answer_sha = skip, drift or {}, answer_sha
+        self.fail, self.oid = fail, oid
+        self.sent, self.calls = {}, []
+
+    def whoami(self):
+        return {"name": self.U.OWNER}
+
+    def dataset_info(self, repo, revision=None, files_metadata=False):
+        from types import SimpleNamespace
+        if revision == "main":
+            files, sha = self.before, PARENT
+        else:
+            files, sha = {**self.before, **self.sent, **self.drift}, self.answer_sha or revision
+        return SimpleNamespace(private=self.private, sha=sha, siblings=_hub_files(files, self.U))
+
+    def create_commit(self, repo, ops, repo_type, revision, parent_commit, commit_message):
+        from types import SimpleNamespace
+        self.calls.append((revision, parent_commit))
+        if self.skip:
+            return SimpleNamespace(oid=PARENT)
+        if self.fail == "lost":
+            raise ConnectionError("the answer was lost")
+        for op in ops:
+            self.sent[op.path_in_repo] = op.path_or_fileobj
+            op._is_committed = True
+        if self.fail == "unreadable":
+            raise KeyError("commitOid")
+        return SimpleNamespace(oid=self.oid)
+
+
+@pytest.mark.skipif(not (O.default_out() / "data" / "open-lists.parquet").exists(),
+                    reason="needs the built subset beside the data folder")
+def test_the_card_only_upload_sends_the_card_alone_and_keeps_the_data(monkeypatch, tmp_path):
+    import json as _json
+    from research.release import upload_open_subset as U
+    from safeguards import restricted
+    monkeypatch.setattr(restricted, "restricted_words", lambda: set())
+    out_dir = O.default_out()
+    assert U.main(["--dry-run", "--card-only"]) == 0
+    receipt = tmp_path / "card.json"
+    monkeypatch.setattr(U, "CARD_RECEIPT", receipt)
+    go = ("yes", f"{U.REPO_ID}@{U.record_sha256()}", out_dir)
+    data = {p: (out_dir / p).read_bytes() for p in
+            ("data/open-lists.parquet", "data/wordnet-wiktionary.parquet",
+             "data/sample.parquet", "NOTICES.md")}
+    head = {**data, ".gitattributes": b"*.parquet filter=lfs", "README.md": b"the card before"}
+
+    # refused before any commit: data that isn't the data upload's, a card
+    # already current, and an answer with no commit for main
+    for hub, match in ((_CardHub(U, {**head, "NOTICES.md": b"other"}), "NOTICES.md: blob id differs"),
+                       (_CardHub(U, {**head, "README.md": O.CARD_OUT.read_bytes()}), "already this card")):
+        with pytest.raises(U.UploadRefused, match=match):
+            U.upload_card(*go, api=hub)
+        assert not hub.calls and not receipt.exists()
+    nosha = _CardHub(U, head)
+    nosha.dataset_info = lambda *a, **k: __import__("types").SimpleNamespace(
+        private=False, sha=None, siblings=_hub_files(head, U))
+    with pytest.raises(U.UploadRefused, match="names no commit"):
+        U.upload_card(*go, api=nosha)
+    assert not nosha.calls and not receipt.exists()
+
+    # a client that skipped the commit is not a commit, nor is an answer
+    # that names the revision checked; a lost or unreadable answer is said
+    # out loud, even when stdout is closed
+    skip = _CardHub(U, head, skip=True)
+    with pytest.raises(U.UploadRefused, match="made no commit"):
+        U.upload_card(*go, api=skip)
+    assert not receipt.exists()
+    with pytest.raises(U.UploadRefused, match="no new commit confirmed"):
+        U.upload_card(*go, api=_CardHub(U, head, oid=PARENT))
+    assert not receipt.exists()
+
+    class Closed:
+        def write(self, _):
+            raise BrokenPipeError
+
+        def flush(self):
+            raise BrokenPipeError
+    monkeypatch.setattr("sys.stdout", Closed())
+    import io as _io
+    err = _io.StringIO()
+    monkeypatch.setattr("sys.stderr", err)
+    for fail, match in (("lost", "outcome is unknown"), ("unreadable", "accepted the commit")):
+        with pytest.raises(U.UploadRefused, match=match):
+            U.upload_card(*go, api=_CardHub(U, head, fail=fail))
+        assert PARENT in err.getvalue() and "before any retry" in err.getvalue()
+    assert not receipt.exists()
+
+    # the commit: the card alone, on top of the revision checked
+    hub = _CardHub(U, head, private=None)
+    out = U.upload_card(*go, api=hub)
+    assert hub.calls == [("main", PARENT)]
+    assert set(hub.sent) == {"README.md"} and hub.sent["README.md"] == O.CARD_OUT.read_bytes()
+    assert out["verification"] == "verified"
+    assert (out["commit"], out["parent_commit"]) == (NEW, PARENT)
+    assert out["private_before"] is None and out["private_after"] is None
+    assert out["unchanged"] == sorted(data)
+    assert _json.loads(receipt.read_text()) == out
+    assert NEW in err.getvalue()  # said on stderr, with stdout closed
+    assert [p.name for p in tmp_path.iterdir()] == ["card.json"]  # no temporary file left
+    assert _json.loads(U.OUT.read_text())["commit"] != NEW  # the data receipt stands
+
+    # a revision where anything else moved, or an answer for another
+    # revision, is recorded as failed
+    for hub, match in ((_CardHub(U, head, drift={".gitattributes": b"changed"}), "other than the card"),
+                       (_CardHub(U, head, answer_sha="c" * 40), "answered for")):
+        with pytest.raises(U.UploadRefused, match="was sent"):
+            U.upload_card(*go, api=hub)
+        assert _json.loads(receipt.read_text())["verification"].startswith("failed")
+        assert match in _json.loads(receipt.read_text())["verification"]
+
+
+def test_the_card_only_upload_refuses_data_the_data_upload_did_not_send(monkeypatch, tmp_path):
+    import json as _json
+    from research.release import upload_open_subset as U
+    receipt = _json.loads(U.OUT.read_text())
+    items = [{"target": f["path"], "sha256": f["sha256"]} for f in receipt["files"]]
+    assert set(U.kept_files(items)) == {f["path"] for f in receipt["files"]} - {"README.md"}
+    for i, it in enumerate(items):
+        if it["target"] == "README.md":
+            continue
+        bent = [dict(x) for x in items]
+        bent[i]["sha256"] = "0" * 64
+        with pytest.raises(U.UploadRefused, match="not the file the data upload sent"):
+            U.kept_files(bent)
+    unverified = tmp_path / "receipt.json"
+    unverified.write_text(_json.dumps({**receipt, "verification": "pending"}))
+    monkeypatch.setattr(U, "OUT", unverified)
+    with pytest.raises(U.UploadRefused, match="not a verified upload"):
+        U.kept_files(items)
+
+
+@pytest.mark.parametrize("how", ["broken pipe", "closed"])
+def test_the_operator_is_told_when_stdout_is_gone(how):
+    """In a real process: a pipe with no reader, or a closed stdout. Every
+    line, not just the first, reaches stderr, and the process exits 0."""
+    import subprocess
+    import sys as _sys
+    code = ("import sys\n"
+            "from research.release import upload_open_subset as U\n"
+            "sys.stdin.read(1)\n"
+            + ("sys.stdout.close()\n" if how == "closed" else "")
+            + "U.say('committed ' + 'f' * 40)\n"
+            + "U.say('verification verified')\n")
+    p = subprocess.Popen([_sys.executable, "-c", code], cwd=O.REPO,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p.stdout.close()  # no reader left on stdout
+    p.stdin.write(b"x")
+    p.stdin.close()
+    err = p.stderr.read().decode()
+    assert p.wait(timeout=60) == 0, err
+    assert "committed " + "f" * 40 in err and "verification verified" in err
+
+
+def test_the_operator_line_survives_a_failing_null_device(monkeypatch):
+    """Even when the broken stream can't be silenced, `say` never raises,
+    every line reaches the other stream, and a new stream is used again."""
+    import io as _io
+    from research.release import upload_open_subset as U
+
+    class Broken(_io.StringIO):
+        def write(self, _):
+            raise BrokenPipeError
+
+        def fileno(self):
+            return 1
+
+    def no_null(*a, **k):
+        raise OSError("no null device")
+    monkeypatch.setattr(U.os, "open", no_null)
+    monkeypatch.setattr(U, "_GONE", [])
+    err = _io.StringIO()
+    monkeypatch.setattr("sys.stdout", Broken())
+    monkeypatch.setattr("sys.stderr", err)
+    U.say("first")
+    U.say("second")
+    assert err.getvalue() == "first\nsecond\n"
+    fresh = _io.StringIO()
+    monkeypatch.setattr("sys.stdout", fresh)
+    U.say("third")
+    assert fresh.getvalue() == "third\n"

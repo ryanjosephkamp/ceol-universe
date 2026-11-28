@@ -38,6 +38,15 @@ Until then, [the site](https://common-english-openlist.pages.dev/) describes
 the full universe, and [the code repository](https://github.com/ryanjosephkamp/ceol-universe)
 holds the code that built both.
 
+**The paper, and lists from this subset.** [The paper](https://github.com/ryanjosephkamp/ceol-universe/blob/main/paper/ceol-universe-paper.pdf),
+*The CEOL Universe: an inventory of candidate English strings and the
+evidence for each* (November 26, 2026; CC BY 4.0), describes the universe's
+version 1.0 and names this subset. [The site's list builder](https://common-english-openlist.pages.dev/compose/open/)
+composes lists from the `open-lists` config in your browser: it counts the
+rows that meet your criteria, gives the DuckDB, pandas, and Polars code
+that rebuilds the list, and downloads the list with its datasheet and
+`NOTICES.md`.
+
 **Every row is a candidate string, never a verdict.** A row records which
 open lists list the string. No row says that a string is a word. The split
 is named `candidates` because that is what every row is.
