@@ -4,6 +4,8 @@ in the columns those lists and Google Books give.
     python3 -m research.release.open_subset --out DIR          build into DIR
     python3 -m research.release.open_subset --out DIR --check  rebuild in
                                                                memory and compare
+    python3 -m research.release.open_subset --out DIR --card   re-render the
+                                                               card only
 
 It reads the version's `universe.parquet` and committed `NOTICES` file,
 each held to the sha256 its release record names, and writes into DIR the
@@ -830,15 +832,46 @@ def outside_counts(version, allow_recorded: bool = False) -> dict:
                     "that are not rows of the version"}
 
 
+def rerender_card(out_dir: Path) -> dict:
+    """Re-render the card from the committed record, after a change to the
+    template alone. It reads no data file: it writes the card beside the
+    built files and as the committed copy, and changes only the record's
+    entry for README.md. `--check` then re-derives that entry from the data."""
+    rec = json.loads(RECORD.read_text(encoding="utf-8"))
+    readme = out_dir / "README.md"
+    if not readme.exists():
+        raise OpenSubsetError(f"absent: {readme}; build the subset first")
+    card = render_card(rec).encode("utf-8")
+    for target in (readme, CARD_OUT):
+        target.write_bytes(card)
+        if target.read_bytes() != card:
+            raise OpenSubsetError(f"{target}: the written card reads back changed")
+    rec["documents"]["README.md"] = {"bytes": len(card),
+                                     "sha256": hashlib.sha256(card).hexdigest()}
+    text = (json.dumps(rec, indent=2) + "\n").encode("utf-8")
+    RECORD.write_bytes(text)
+    if RECORD.read_bytes() != text:
+        raise OpenSubsetError("the record reads back changed")
+    return rec["documents"]["README.md"]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, default=None)
-    ap.add_argument("--check", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--card", action="store_true",
+                      help="re-render the card from the record; read no data")
     args = ap.parse_args(argv)
     out = (args.out or default_out()).resolve()
     shared = (REPO / "data").resolve()
     if out == shared or shared in out.parents:
         raise OpenSubsetError("write the subset outside the shared data/ folder")
+    if args.card:
+        doc = rerender_card(out)
+        print(f"card: {doc['bytes']:,} bytes, sha256 {doc['sha256']}")
+        print(f"record: {RECORD.relative_to(REPO)}")
+        return 0
     if args.check:
         rec = build(out, write_files=False)
         have = json.loads(RECORD.read_text(encoding="utf-8"))
@@ -854,6 +887,21 @@ def main(argv: list[str] | None = None) -> int:
         src = inputs()
         version = pq.read_table(src["universe"], columns=list(READ_COLUMNS))
         full_names = pq.ParquetFile(src["universe"]).schema_arrow.names
+        # the record's own fields, its configs' identities, and its list of
+        # documents are the build's
+        if set(rec) != set(have) or any(rec[k] != have[k] for k in rec
+                                        if k not in ("version", "outside", "configs", "documents")):
+            print("differs: the record's fields")
+            return 1
+        declared = ("config", "path", "predicate", "lists")
+        if [{k: c[k] for k in declared} for c in rec["configs"]] != \
+                [{k: c.get(k) for k in declared} for c in have["configs"]] or \
+                [set(c) for c in rec["configs"]] != [set(c) for c in have["configs"]]:
+            print("differs: the record's configs")
+            return 1
+        if set(rec["documents"]) != set(have["documents"]):
+            print("differs: the record's documents")
+            return 1
         for config, c_new, c_old in zip(CONFIGS, rec["configs"], have["configs"]):
             if c_new["counts"] != c_old["counts"]:
                 print(f"differs: {c_new['config']} counts")
@@ -865,12 +913,20 @@ def main(argv: list[str] | None = None) -> int:
             if sha256_file(path) != c_old["sha256"]:
                 print(f"differs: {c_old['path']} sha256")
                 return 1
+            # the record's description of the file, which the card states,
+            # read from the file itself rather than from the record
+            meta = pq.ParquetFile(path).metadata
+            own = {"rows": meta.num_rows, "columns": list(meta.schema.to_arrow_schema().names),
+                   "row_group_rows": meta.row_group(0).num_rows, "bytes": path.stat().st_size}
+            if any(own[k] != c_old[k] for k in own):
+                print(f"differs: {c_old['path']} as the record describes it")
+                return 1
             if check_file(path, config, version, expected_positions(version, config),
                           full_names) != c_old["counts"]:
                 print(f"differs: {c_old['path']} re-read")
                 return 1
         for name, committed in (("NOTICES.md", NOTICES_OUT), ("README.md", CARD_OUT)):
-            if rec["documents"][name]["sha256"] != have["documents"][name]["sha256"]:
+            if rec["documents"][name] != have["documents"][name]:
                 print(f"differs: {name} as rendered")
                 return 1
             for path in (out / name, committed):

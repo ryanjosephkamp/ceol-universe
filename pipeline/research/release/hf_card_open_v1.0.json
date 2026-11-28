@@ -1,0 +1,26 @@
+{
+  "generated_by": "research/release/upload_open_subset.py --card-only",
+  "repo_id": "ryanjosephkamp/ceol-universe-open",
+  "account": "ryanjosephkamp",
+  "commit": "2a89106c450785a782ddfb3b09f1e1fee044ed89",
+  "parent_commit": "0bbf4b867b660bd3f0ca18f8289358096cc0e7cd",
+  "record_sha256": "d13fdf25535aee12eae3a99f6d5c1db2e7b9b240b9eb685f6bdb427254a453cc",
+  "private_before": false,
+  "uploaded_at": "2026-11-28T17:22:44Z",
+  "owner_word": "Yes, update the card",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "5cdb1983dd4cc4a9200c150357f1cd56165a9fe5223f03fb40a6df599e70ae4d",
+      "git_blob_id": "65d881b514a48aa9c3a18d5a7214e93d96ba565f"
+    }
+  ],
+  "unchanged": [
+    "NOTICES.md",
+    "data/open-lists.parquet",
+    "data/sample.parquet",
+    "data/wordnet-wiktionary.parquet"
+  ],
+  "verification": "verified",
+  "private_after": false
+}
