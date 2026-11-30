@@ -74,7 +74,7 @@ PUBLIC_LIST_SOURCE=http://127.0.0.1:8766/universe.parquet pnpm dev
 
 ## Deployment
 
-The site is a Cloudflare Pages project, `common-english-openlist`, uploaded from a checkout with wrangler, so no GitHub Actions minutes are spent. Until the site is put on its main address, it is deployed only as a preview for review: previews go to the branch `review`, at `review.common-english-openlist.pages.dev`, and the main address stays empty. Every preview page carries `noindex` and a banner saying it is a preview.
+The site is a Cloudflare Pages project, `common-english-openlist`, uploaded from a checkout with wrangler, so no GitHub Actions minutes are spent. The main address has served the production build since November 28, 2026. A preview for review goes to the branch `review`, at `review.common-english-openlist.pages.dev`, and every preview page carries `noindex` and a banner saying it is a preview.
 
 ```sh
 make site-preview    # from the repository's root: the review preview
