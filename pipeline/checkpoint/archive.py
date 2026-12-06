@@ -19,14 +19,19 @@ whether it is required). Every root holds the same tree and a
 
 Nothing here deletes an archived file. The only files it removes are its own
 partial copies.
+
+Messages name a file by its sha256, never by its archive path: a withheld
+source's archive paths stay in the private overlay.
 """
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,7 +85,7 @@ def load_config(private_dir: Path) -> tuple[list[Root], Path | None]:
         raise ArchiveError(f"{path} is absent: the archive roots are set there")
     with open(path, "rb") as f:
         data = tomllib.load(f)
-    roots = [Root(name=r["name"], path=Path(r["path"]).expanduser(),
+    roots = [Root(name=r["name"], path=Path(r["path"]).expanduser().absolute(),
                   required=bool(r.get("required", False)))
              for r in data.get("root", [])]
     if not roots or not any(r.required for r in roots):
@@ -89,13 +94,20 @@ def load_config(private_dir: Path) -> tuple[list[Root], Path | None]:
     if len(set(names)) != len(names):
         raise ArchiveError(f"{path}: a root name is listed twice")
     checkpoints = data.get("checkpoints")
-    return roots, (Path(checkpoints).expanduser() if checkpoints else None)
+    return roots, (Path(checkpoints).expanduser().absolute()
+                   if checkpoints else None)
+
+
+def shown(digest: str) -> str:
+    """How a message names an archived file: by its sha256, not its path."""
+    return f"the file with sha256 {digest[:12]}…"
 
 
 def _check_rel(rel: str) -> None:
     p = Path(rel)
     if p.is_absolute() or ".." in p.parts or not p.parts:
-        raise ArchiveError(f"{rel!r}: an archive path is relative to the root")
+        raise ArchiveError("an archive path must be relative to the root, "
+                           "with no `..`")
 
 
 def read_manifest(root: Path) -> dict[str, str]:
@@ -112,7 +124,8 @@ def read_manifest(root: Path) -> dict[str, str]:
             raise ArchiveError(f"{path}:{n}: not a shasum line")
         rel = rel if rel.startswith("./") else "./" + rel
         if rel in out and out[rel] != digest:
-            raise ArchiveError(f"{path}: {rel} is listed twice with two sha256s")
+            raise ArchiveError(f"{path}:{n}: a path is listed twice with two "
+                               "sha256s")
         out[rel] = digest
     return out
 
@@ -122,8 +135,8 @@ def _append_manifest(root: Path, rel: str, digest: str) -> None:
     known = read_manifest(root)
     if key in known:
         if known[key] != digest:
-            raise ArchiveError(f"{root / MANIFEST}: {key} is already listed "
-                               "with another sha256")
+            raise ArchiveError(f"{root / MANIFEST}: {shown(digest)} is already "
+                               "listed there with another sha256")
         return
     path = root / MANIFEST
     needs_newline = path.exists() and path.stat().st_size > 0 \
@@ -147,22 +160,44 @@ def _copy(src: Path, dest: Path) -> None:
     shutil.copyfile(src, dest)
 
 
-def _promote(tmp: Path, dest: Path) -> None:
-    """Move a verified copy into place without replacing a file that
-    appeared there meanwhile: a hard link fails where the name exists. A
-    volume without hard links (exFAT) checks again just before the rename."""
+#: link() errors that mean the volume has no hard links (exFAT, some
+#: network shares), as opposed to a name that is already taken
+NO_LINKS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV,
+            errno.EMLINK, errno.ENOSYS}
+
+
+def _promote(tmp: Path, dest: Path, digest: str) -> None:
+    """Move a verified copy into place without ever replacing a file at the
+    destination. A hard link fails where the name exists. On a volume
+    without hard links the bytes go into a file created exclusively (it too
+    fails where the name exists) and are hashed again there."""
     try:
         os.link(tmp, dest)
     except FileExistsError:
         tmp.unlink()
-        raise ArchiveError(f"{dest.name} appeared while it was being copied; "
-                           "an archived input is never replaced") from None
-    except OSError:
-        if dest.exists():
+        raise ArchiveError(f"{shown(digest)} appeared at its archive path "
+                           "while it was being copied; an archived input is "
+                           "never replaced") from None
+    except OSError as e:
+        if e.errno not in NO_LINKS:
             tmp.unlink()
-            raise ArchiveError(f"{dest.name} appeared while it was being "
-                               "copied; an archived input is never replaced")
-        os.replace(tmp, dest)
+            raise
+        try:
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            tmp.unlink()
+            raise ArchiveError(f"{shown(digest)} appeared at its archive path "
+                               "while it was being copied; an archived input "
+                               "is never replaced") from None
+        with os.fdopen(fd, "wb") as out, open(tmp, "rb") as f:
+            shutil.copyfileobj(f, out, 1 << 20)
+            out.flush()
+            os.fsync(out.fileno())
+        tmp.unlink()
+        if sha256_file(dest) != digest:
+            raise ArchiveError(f"{shown(digest)}: the copy written in place "
+                               "does not hash to it; it is left for a person "
+                               "to look at")
         return
     tmp.unlink()
 
@@ -174,27 +209,34 @@ def put(root: Root, entry: Entry, src: Path) -> str:
     dest = root.path / entry.rel
     listed = read_manifest(root.path).get("./" + entry.rel)
     if listed is not None and listed != entry.sha256:
-        raise ArchiveError(f"{root.name}: {entry.rel} is listed with sha256 "
-                           f"{listed[:16]}…, not {entry.sha256[:16]}…; an "
-                           "archived input is never replaced")
+        raise ArchiveError(f"{root.name}: the path of {shown(entry.sha256)} is "
+                           f"listed with sha256 {listed[:12]}…; an archived "
+                           "input is never replaced")
     if dest.exists():
         got = sha256_file(dest)
         if got != entry.sha256:
-            raise ArchiveError(f"{root.name}: {entry.rel} is archived with "
-                               f"sha256 {got[:16]}…, not {entry.sha256[:16]}…; "
-                               "an archived input is never replaced")
+            raise ArchiveError(f"{root.name}: the path of {shown(entry.sha256)} "
+                               f"holds sha256 {got[:12]}…; an archived input "
+                               "is never replaced")
         _append_manifest(root.path, entry.rel, entry.sha256)
         return "present"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name("." + dest.name + ".part")
-    tmp.unlink(missing_ok=True)
-    _copy(src, tmp)
-    got = sha256_file(tmp)
-    if got != entry.sha256 or tmp.stat().st_size != entry.bytes:
+    # a temporary name of this writer's own, so 2 writers never share one
+    fd, name = tempfile.mkstemp(prefix="." + dest.name + ".", suffix=".part",
+                                dir=dest.parent)
+    os.close(fd)
+    tmp = Path(name)
+    try:
         tmp.unlink()
-        raise ArchiveError(f"{root.name}: the copy of {entry.rel} differs "
-                           f"from its source (sha256 {got[:16]}…); refused")
-    _promote(tmp, dest)
+        _copy(src, tmp)
+        got = sha256_file(tmp)
+        if got != entry.sha256 or tmp.stat().st_size != entry.bytes:
+            raise ArchiveError(f"{root.name}: the copy of {shown(entry.sha256)} "
+                               f"hashes to {got[:12]}…; refused")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    _promote(tmp, dest, entry.sha256)
     _append_manifest(root.path, entry.rel, entry.sha256)
     return "copied"
 
@@ -240,8 +282,9 @@ def _add_pending(pending_dir: Path, root: Root, new: list[Entry]) -> list[Entry]
     current = {e.rel: e for e in read_pending(pending_dir, root)}
     for e in new:
         if e.rel in current and current[e.rel].sha256 != e.sha256:
-            raise ArchiveError(f"pending/{root.name}.tsv: {e.rel} is pending "
-                               "with another sha256")
+            raise ArchiveError(f"pending/{root.name}.tsv: the path of "
+                               f"{shown(e.sha256)} is pending with another "
+                               "sha256")
         current[e.rel] = Entry(rel=e.rel, sha256=e.sha256, bytes=e.bytes)
     entries = list(current.values())
     write_pending(pending_dir, root, entries)
@@ -259,9 +302,11 @@ def add(roots: list[Root], entries: list[Entry], pending_dir: Path,
     for e in entries:
         _check_rel(e.rel)
         if e.src is None:
-            raise ArchiveError(f"{e.rel}: no local copy to archive from")
+            raise ArchiveError(f"{shown(e.sha256)}: no local copy to archive "
+                               "from")
         if sha256_file(e.src) != e.sha256:
-            raise ArchiveError(f"{e.src}: its sha256 is not the pinned one")
+            raise ArchiveError(f"the local copy of {shown(e.sha256)} does not "
+                               "hash to it")
     report: dict[str, dict] = {}
     for root in roots:
         if not root.mounted:
@@ -296,12 +341,17 @@ def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
             continue
         pending = read_pending(pending_dir, root)
         if root.mounted:
-            # every file the source root lists that this root lacks, listed
-            # or not: a root can miss files archived before it was added
+            # every file the source root lists that this root's manifest
+            # lacks, pending or not: a root can miss files archived before
+            # it was added, and a copy stopped before its manifest line
+            # leaves the file without the line (put() re-hashes it there)
             listed = {e.rel for e in pending}
+            held = read_manifest(root.path)
             for rel, digest in sorted(manifest.items()):
+                if rel in held:
+                    continue
                 rel = rel.removeprefix("./")
-                if rel not in listed and not (root.path / rel).exists():
+                if rel not in listed:
                     pending.append(Entry(rel=rel, sha256=digest,
                                          bytes=(source.path / rel).stat().st_size))
         if not pending:
@@ -317,8 +367,9 @@ def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
         for e in pending:
             listed = manifest.get("./" + e.rel)
             if listed != e.sha256:
-                raise ArchiveError(f"{e.rel}: the pending list's sha256 is not "
-                                   f"the one `{source.name}`'s manifest lists")
+                raise ArchiveError(f"{shown(e.sha256)} is pending for "
+                                   f"`{root.name}`, but `{source.name}`'s "
+                                   "manifest lists another sha256 at its path")
             src = source.path / e.rel
             (copied if put(root, e, src) == "copied" else present).append(e.rel)
             left.remove(e)

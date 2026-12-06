@@ -96,17 +96,18 @@ def test_a_page_the_maintainer_only_edited_is_not_his():
     assert S.maintainer_edit(revs, {S.account_name(ACCOUNT)}) is None
 
 
-def test_the_english_section_as_the_dump_has_it_decides():
-    # his section was removed, and another account added the one the page has
+def test_an_english_section_he_once_added_keeps_the_page_his():
+    # his section was removed, and another account added one again: the
+    # entry is not counted in any version (UPKEEP §12)
     revs = [rev(1, OTHER, "==French==\nx"),
             rev(2, ACCOUNT, "==English==\ny\n==French==\nx"),
             rev(3, OTHER, "==French==\nx"),
             rev(4, OTHER, "==English==\nz\n==French==\nx"),
             rev(5, ACCOUNT, "==French==\nx")]
-    assert S.maintainer_edit(revs, {S.account_name(ACCOUNT)}, up_to=4) is None
-    # up to revision 2, the page's English section is his
-    hit = S.maintainer_edit(revs, {S.account_name(ACCOUNT)}, up_to=2)
-    assert hit["rev_id"] == 2
+    hit = S.maintainer_edit(revs, {S.account_name(ACCOUNT)}, up_to=4)
+    assert hit["how"] == "added_english" and hit["rev_id"] == 2
+    # before his edit, the page is not his
+    assert S.maintainer_edit(revs, {S.account_name(ACCOUNT)}, up_to=1) is None
 
 
 def test_account_names_compare_as_the_wiki_stores_them():
@@ -211,3 +212,37 @@ def test_an_api_error_stops_the_maintainer_screen():
     pages = [S.Page("apple", "apple", 1, 0, 2, "t")]
     with pytest.raises(S.ScreenError, match="cannot be trusted"):
         S.maintainer_pages(pages, {ACCOUNT}, set(), Refusing())
+
+
+class Answers:
+    """The API's answer to every revisions request, given whole."""
+
+    def __init__(self, pages):
+        self.pages = pages
+
+    def get_text(self, url):
+        if "usercontribs" in url:
+            return json.dumps({"query": {"usercontribs": [{"pageid": 1}]}})
+        return json.dumps({"query": {"pages": self.pages}})
+
+
+@pytest.mark.parametrize("pages, message", [
+    ([{"pageid": 1, "missing": True}], "no such page"),
+    ([], "no page"),
+    ([{"pageid": 1, "revisions": [
+        {"revid": 2, "timestamp": "t", "userhidden": True,
+         "slots": {"main": {"content": "==English==\nx"}}}]}], "not available"),
+    ([{"pageid": 1, "revisions": [
+        {"revid": 2, "timestamp": "t", "user": OTHER,
+         "slots": {"main": {"texthidden": True}}}]}], "not available"),
+    ([{"pageid": 1, "revisions": [
+        {"revid": 1, "timestamp": "t", "user": OTHER,
+         "slots": {"main": {"content": "==English==\nx"}}}]}], "does not reach"),
+])
+def test_a_history_the_api_cannot_give_whole_stops_the_screen(pages, message):
+    # an absent page, a hidden author or text, or a history short of the
+    # dump's revision is never read as "not his"
+    dump_pages = [S.Page("apple", "apple", 1, 0, 2, "t")]
+    with pytest.raises(S.ScreenError, match=message):
+        S.maintainer_pages(dump_pages, {S.account_name(ACCOUNT)}, set(),
+                           Answers(pages))

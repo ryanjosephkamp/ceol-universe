@@ -81,32 +81,46 @@ def checksum_of(path: Path, algorithm: str) -> str:
     return h.hexdigest()
 
 
-def verify(path: Path, provider_checksum: str | None) -> None:
+def shown(source, name: str) -> str:
+    """How a log or a message names a source's file: a withheld source's
+    file names, URLs, and archive paths stay in the private overlay."""
+    return f"{source.id} (a withheld file)" if source.withheld \
+        else f"{source.id} {name}"
+
+
+def verify(path: Path, provider_checksum: str | None,
+           label: str | None = None) -> None:
     """The file's bytes against the provider's checksum. A file with no
     checksum to hold it to is refused."""
+    label = label or path.name
     if not provider_checksum:
-        raise FetchError(f"{path.name}: the provider states no checksum for "
+        raise FetchError(f"{label}: the provider states no checksum for "
                          "it; refused")
     algorithm, _, expected = provider_checksum.partition(":")
     got = checksum_of(path, algorithm)
     if got != expected:
-        raise FetchError(f"{path.name}: {algorithm} {got} != the provider's "
+        raise FetchError(f"{label}: {algorithm} {got} != the provider's "
                          f"{expected}; refused")
 
 
-def fetch_one(http, item: dict, folder: Path) -> dict:
+def fetch_one(http, item: dict, folder: Path, label: str | None = None) -> dict:
+    label = label or item["name"]
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / item["name"]
     if not item.get("provider_checksum"):
-        raise FetchError(f"{item['name']}: the provider states no checksum "
+        raise FetchError(f"{label}: the provider states no checksum "
                          "for it; refused")
     if dest.exists():
         dest.unlink()
-    http.download(item["url"], dest)
     try:
-        verify(dest, item.get("provider_checksum"))
+        http.download(item["url"], dest)
+    except OSError as e:
+        raise FetchError(f"{label}: the download failed "
+                         f"({type(e).__name__})") from None
+    try:
+        verify(dest, item.get("provider_checksum"), label)
         if "bytes" in item and dest.stat().st_size != item["bytes"]:
-            raise FetchError(f"{dest.name}: {dest.stat().st_size} bytes, not "
+            raise FetchError(f"{label}: {dest.stat().st_size} bytes, not "
                              f"the {item['bytes']} the provider states")
     except FetchError:
         dest.unlink(missing_ok=True)
@@ -131,10 +145,10 @@ def fetch_all(resolved: dict, raw_dir: Path, http, registry, roots,
                              if r.mounted and (r.path / f.archive_path).exists()),
                             None)
                 if path is None:
-                    raise FetchError(f"{source.id}: {f.archive_path} is in no "
-                                     "mounted archive root")
+                    raise FetchError(f"{shown(source, f.name)}: in no mounted "
+                                     "archive root")
                 if sha256_file(path) != f.sha256:
-                    raise FetchError(f"{source.id}: the archived {f.name} no "
+                    raise FetchError(f"{shown(source, f.name)}: the archived copy no "
                                      "longer has its pinned sha256")
                 out["files"].append({
                     "source": source.id, "version": pin.version,
@@ -145,7 +159,7 @@ def fetch_all(resolved: dict, raw_dir: Path, http, registry, roots,
             continue
         folder = Path(raw_dir) / source.id / item["version"]
         for f in item["files"]:
-            got = fetch_one(http, f, folder)
+            got = fetch_one(http, f, folder, shown(source, f["name"]))
             rel = os.path.relpath(folder / f["name"], Path(raw_dir).parent)
             out["files"].append({
                 "source": source.id, "version": item["version"],
@@ -153,7 +167,7 @@ def fetch_all(resolved: dict, raw_dir: Path, http, registry, roots,
                 "url": f["url"], "provider_checksum": f.get("provider_checksum"),
                 "path": rel, "archive_path": f"{item['archive_dir']}/{f['name']}",
                 **got})
-            log(f"[fetch] {source.id} {f['name']}: {got['bytes']:,} bytes, "
+            log(f"[fetch] {shown(source, f['name'])}: {got['bytes']:,} bytes, "
                 "checksum verified")
     return out
 
@@ -180,8 +194,8 @@ def archive_registry(registry, roots, pending_dir: Path, http,
                     held = source_root.path / f.archive_path
                     if held.exists():
                         if sha256_file(held) != f.sha256:
-                            raise FetchError(f"{source.id}: the archived "
-                                             f"{f.name} no longer has its "
+                            raise FetchError(f"{shown(source, f.name)}: the "
+                                             "archived copy no longer has its "
                                              "pinned sha256")
                         rehashed.append(f.archive_path)
                         continue
@@ -190,12 +204,12 @@ def archive_registry(registry, roots, pending_dir: Path, http,
                         fetch_one(http, {"name": f.name, "url": f.url,
                                          "bytes": f.bytes,
                                          "provider_checksum": f.provider_checksum},
-                                  folder)
+                                  folder, shown(source, f.name))
                         src = folder / f.name
-                        log(f"[archive-registry] fetched {f.name}")
+                        log(f"[archive-registry] fetched {shown(source, f.name)}")
                     else:
-                        raise FetchError(f"{source.id}: {f.archive_path} is in "
-                                         "no mounted root and has no URL")
+                        raise FetchError(f"{shown(source, f.name)}: in no "
+                                         "mounted root, and no URL")
                     entries.append(archive_mod.Entry(
                         rel=f.archive_path, sha256=f.sha256, bytes=f.bytes,
                         src=src))

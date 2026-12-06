@@ -28,6 +28,11 @@ from pathlib import Path
 
 from . import archive as archive_mod
 from . import registry as registry_mod
+from .fetch import FetchError
+from .history import HistoryError
+from .resolve import ResolveError
+from .screens import ScreenError
+from .workspace import WorkspaceError
 from .layout import Checkpoint, read_json
 from .steps import REPRODUCE, STEPS, Context, StepError, run_steps
 
@@ -37,26 +42,33 @@ REPRODUCE_NAME = "reproduce"
 
 def _env_path(name: str) -> Path | None:
     value = os.environ.get(name)
-    return Path(value).expanduser() if value else None
+    return _abs(value) if value else None
+
+
+def _abs(value) -> Path:
+    """A setting's path made absolute here: the steps run subprocesses in
+    other working folders, where a relative path would point elsewhere."""
+    return Path(value).expanduser().absolute()
 
 
 def _context(args, mode: str, cut: dt.date) -> Context:
-    private_dir = Path(args.private_registry or registry_mod.PRIVATE_REGISTRY)
+    private_dir = _abs(args.private_registry or registry_mod.PRIVATE_REGISTRY)
     reg = registry_mod.load(private_dir=private_dir)
     roots, configured = archive_mod.load_config(private_dir)
-    root = Path(args.root).expanduser() if args.root else \
+    root = _abs(args.root) if args.root else \
         (_env_path("CEOL_CHECKPOINTS") or configured)
     if root is None:
         raise StepError("no checkpoints folder: give --root, set "
                         "CEOL_CHECKPOINTS, or name `checkpoints` in archive.toml")
+    root = _abs(root)
     ckpt = Checkpoint(root, cut)
     if mode == "reproduce":
         ckpt.dir = Path(root) / (getattr(args, "name", None) or REPRODUCE_NAME)
     ckpt.dir.mkdir(parents=True, exist_ok=True)
     from ceol.ingest.common import EOL_REPO
-    previous = Path(args.previous_pin).expanduser() if args.previous_pin \
+    previous = _abs(args.previous_pin) if args.previous_pin \
         else _env_path("CEOL_PREVIOUS_PIN")
-    history = Path(args.previous_history).expanduser() \
+    history = _abs(args.previous_history) \
         if getattr(args, "previous_history", None) \
         else _env_path("CEOL_PREVIOUS_HISTORY")
     private_src = _env_path("CEOL_PRIVATE") or registry_mod.REPO_ROOT / "private"
@@ -103,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command in ("archive-sync", "archive-registry"):
-            private_dir = Path(args.private_registry or
+            private_dir = _abs(args.private_registry or
                                registry_mod.PRIVATE_REGISTRY)
             roots, _ = archive_mod.load_config(private_dir)
             if args.command == "archive-sync":
@@ -141,8 +153,18 @@ def main(argv: list[str] | None = None) -> int:
             result = read_json(ctx.ckpt.path("ASSERT.json"))
             print(f"[reproduce] {result.get('summary')}")
         return 0
-    except (StepError, archive_mod.ArchiveError, registry_mod.RegistryError) as e:
+    except (StepError, archive_mod.ArchiveError, registry_mod.RegistryError,
+            FetchError, HistoryError, ResolveError, ScreenError,
+            WorkspaceError) as e:
         print(f"[checkpoint] stopped: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        # an operating-system error names a file by its path; the path of a
+        # withheld source's file stays out of the terminal and the logs
+        print(f"[checkpoint] stopped: {type(e).__name__} (errno {e.errno}); "
+              "rerun with CEOL_DEBUG=1 for the full error", file=sys.stderr)
+        if os.environ.get("CEOL_DEBUG"):
+            raise
         return 1
 
 

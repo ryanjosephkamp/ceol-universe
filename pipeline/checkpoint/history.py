@@ -12,7 +12,9 @@ and a `closed` event, naming the version that stopped listing the string,
 for an open listing it no longer finds. Nothing is ever changed or removed.
 
 "First observed", "last observed", "ever observed", and "listed now" are
-computed from the events (`views`), never stored.
+computed from the events (`views`), never stored. The file's metadata lists
+every checkpoint in order (`checkpoints`), so a checkpoint that opened and
+closed nothing still counts as one at which every open listing was observed.
 
 Files:
 - `private/listing_history.parquet`: every source and every row of the pin.
@@ -27,6 +29,7 @@ Files:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pyarrow as pa
@@ -42,6 +45,8 @@ SCHEMA = pa.schema([
     ("first_checkpoint", pa.bool_()),
 ])
 EVENTS = ("opened", "closed")
+#: the schema metadata key that lists every checkpoint, oldest first
+CHECKPOINTS_KEY = b"checkpoints"
 
 #: the evidence matrix's binary detector columns
 DETECTORS = ("wordnet", "wiktionary_english", "web2", "web2a",
@@ -100,6 +105,19 @@ def listings(evidence: Path, universe_v2: Path | None = None,
 # Events
 # ---------------------------------------------------------------------------
 
+def checkpoints_of(history: pa.Table) -> list[str]:
+    """Every checkpoint the history has seen, oldest first, events or not."""
+    meta = history.schema.metadata or {}
+    if CHECKPOINTS_KEY in meta:
+        return json.loads(meta[CHECKPOINTS_KEY])
+    return sorted(set(history["checkpoint"].to_pylist()))
+
+
+def _with_checkpoints(table: pa.Table, checkpoints: list[str]) -> pa.Table:
+    return table.replace_schema_metadata(
+        {CHECKPOINTS_KEY: json.dumps(checkpoints).encode()})
+
+
 def _table(rows: list[tuple]) -> pa.Table:
     rows = sorted(rows)
     cols = list(zip(*rows)) if rows else [[] for _ in SCHEMA]
@@ -112,7 +130,7 @@ def backfill(now: dict[str, set[str]], versions: dict[str, str],
     """Every listing opened at the first pin's version, flagged."""
     rows = [(w, sid, versions[sid], checkpoint, "opened", True)
             for sid, words in now.items() for w in words]
-    return _table(rows)
+    return _with_checkpoints(_table(rows), [checkpoint])
 
 
 def open_listings(history: pa.Table) -> dict[str, set[str]]:
@@ -137,8 +155,10 @@ def append(history: pa.Table, now: dict[str, set[str]],
     measured at this checkpoint (frozen, or not in `now`) opens and closes
     nothing. A source new to the history opens its listings with
     `first_checkpoint` true."""
-    if checkpoint in set(history["checkpoint"].to_pylist()):
-        raise HistoryError(f"checkpoint {checkpoint} is already in the history")
+    seen = checkpoints_of(history)
+    if checkpoint in seen or (seen and checkpoint < seen[-1]):
+        raise HistoryError(f"checkpoint {checkpoint} is already in the history "
+                           "or older than its last one")
     measured = set(now) if sources_measured is None else sources_measured
     known_sources = set(history["source_id"].to_pylist())
     state = open_listings(history)
@@ -151,7 +171,9 @@ def append(history: pa.Table, now: dict[str, set[str]],
                  for w in listed - was]
         rows += [(w, sid, versions[sid], checkpoint, "closed", False)
                  for w in was - listed]
-    return pa.concat_tables([history, _table(rows)])
+    return _with_checkpoints(
+        pa.concat_tables([history.replace_schema_metadata(None), _table(rows)]),
+        seen + [checkpoint])
 
 
 def check_invariants(new: pa.Table, old: pa.Table | None = None) -> None:
@@ -163,6 +185,9 @@ def check_invariants(new: pa.Table, old: pa.Table | None = None) -> None:
     if old is not None:
         if len(new) < len(old) or not new.slice(0, len(old)).equals(old):
             raise HistoryError("an earlier row was changed or removed")
+        before = checkpoints_of(old)
+        if checkpoints_of(new)[:len(before)] != before:
+            raise HistoryError("an earlier checkpoint was changed or removed")
     last: dict[tuple[str, str], str] = {}
     for w, sid, ver, ckpt, ev in zip(new["word"].to_pylist(),
                                      new["source_id"].to_pylist(),
@@ -199,7 +224,7 @@ def views(history: pa.Table, word: str, source_id: str) -> dict:
     opened = [c for c, e, _ in events if e == "opened"]
     listed_now = events[-1][1] == "opened"
     closed = [c for c, e, _ in events if e == "closed"]
-    checkpoints = sorted(set(history["checkpoint"].to_pylist()))
+    checkpoints = checkpoints_of(history)
     if listed_now:
         last = checkpoints[-1]
     else:
@@ -250,6 +275,13 @@ def checkpoint_history(ctx, ws) -> list[Path]:
     """Step 7: append this checkpoint's listings to the previous history,
     or backfill the first one."""
     from .layout import read_json
+    prev_path = getattr(ctx, "previous_history", None)
+    if ctx.mode == "run" and not prev_path:
+        # checked here as well as in preflight: a resumed run skips preflight
+        raise HistoryError("a new checkpoint appends to the previous listing "
+                           "history: give --previous-history (or "
+                           "CEOL_PREVIOUS_HISTORY); only the first checkpoint "
+                           "backfills")
     reg = ctx.registry
     label = ctx.ckpt.cut.isoformat()
     previous_pin = Path(ctx.previous_pin)
@@ -258,13 +290,13 @@ def checkpoint_history(ctx, ws) -> list[Path]:
                    derived=ws.data / "cache" / "derived")
     versions = {}
     for sid in now:
-        pin = reg[sid].pin
+        # the version this checkpoint read: the last pin on or before its cut
+        pin = reg[sid].pin_on(ctx.ckpt.cut)
         versions[sid] = pin.version if pin else "unrecorded"
     if ctx.mode == "run":
         fetched = read_json(ctx.ckpt.path("fetch.json"))
         for item in fetched["files"]:
             versions[item["source"]] = item["version"]
-    prev_path = getattr(ctx, "previous_history", None)
     full_path = ctx.ckpt.path("private", "listing_history.parquet")
     if prev_path:
         old = pq.read_table(prev_path)

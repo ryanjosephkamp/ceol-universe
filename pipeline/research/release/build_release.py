@@ -1644,24 +1644,31 @@ def main(argv: list[str] | None = None) -> int:
                            "each file's sha256 verified against the "
                            "record, the assertions re-run, no file written "
                            "(C-079 line 1, F4)")
+    ap.add_argument("--built-on", type=date.fromisoformat, default=None,
+                    help="the date the record states (YYYY-MM-DD; default "
+                         "today), so that a rebuild on another day writes "
+                         "the same record")
     args = ap.parse_args(argv)
+    today = args.built_on.isoformat() if args.built_on else None
     try:
         spec = resolve(args.version)
         if args.documents_only:
             if args.out is not None:
-                documents_only(spec, args.out, args.out / spec.record_out.name)
+                documents_only(spec, args.out, args.out / spec.record_out.name,
+                               today=today)
             else:
-                documents_only(spec)
+                documents_only(spec, today=today)
         elif args.record_only:
             if args.out is not None:
-                record_only(spec, args.out, args.out / spec.record_out.name)
+                record_only(spec, args.out, args.out / spec.record_out.name,
+                            today=today)
             else:
-                record_only(spec)
+                record_only(spec, today=today)
         elif args.out is not None:
             build(spec, args.out, args.out / spec.record_out.name,
-                  replace=args.replace)
+                  replace=args.replace, today=today)
         else:
-            build(spec, replace=args.replace)
+            build(spec, replace=args.replace, today=today)
     except ReleaseError as exc:
         print(f"[release] refused: {exc}", file=sys.stderr)
         return 1

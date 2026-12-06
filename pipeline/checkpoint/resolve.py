@@ -84,11 +84,12 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
         status = json.loads(http.get_text(f"{WIKIMEDIA}/{wiki}/{run}/dumpstatus.json"))
         entry = status.get("jobs", {}).get(task)
         name = f"{wiki}-{run}-{dump_file}"
+        if entry is not None and entry.get("status") != "done":
+            continue                      # still running: an older run may do
         if entry is None or name not in entry.get("files", {}):
+            # a finished run without the file: the format has ended there
             if dump_file == "pages-articles.xml.bz2":
                 return resolve_file_export(source, run, cut, http, wiki)
-            continue
-        if entry.get("status") != "done":
             continue
         f = entry["files"][name]
         updated = dt.date.fromisoformat(entry["updated"][:10])
@@ -280,6 +281,7 @@ def resolve_all(registry, cut: dt.date, http, log=print) -> dict:
             continue
         item = resolve_source(source, cut, http)
         out["sources"].append(item)
-        log(f"[resolve] {source.id}: {item['version']}"
+        version = "(withheld)" if source.withheld else item["version"]
+        log(f"[resolve] {source.id}: {version}"
             + (" (unchanged)" if item.get("unchanged") else ""))
     return out

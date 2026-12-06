@@ -86,10 +86,29 @@ def read_set(path: Path) -> set[str]:
         return {line.rstrip("\n") for line in f if line.strip()}
 
 
+def spaced_keys(folder: Path) -> set[str] | None:
+    """An extraction's spaced English keys: its spaced set, else, for a pin
+    written before the command (it has none), the keys of the same pin's
+    spaced census (`../space_census/wiktionary_spaced.jsonl`), which lists
+    exactly those keys. None when neither is there."""
+    path = folder / "wiktionary_english_spaced.txt"
+    if path.exists():
+        return read_set(path)
+    census = folder.parent / "space_census" / "wiktionary_spaced.jsonl"
+    if census.exists():
+        with open(census, encoding="utf-8") as f:
+            return {json.loads(line)["key"] for line in f if line.strip()}
+    return None
+
+
 def english_keys(folder: Path) -> set[str]:
-    """Every English key an extraction lists, single-token and spaced."""
-    return (read_set(folder / "wiktionary_english_all.txt")
-            | read_set(folder / "wiktionary_english_spaced.txt"))
+    """Every English key an extraction lists, single-token and spaced. An
+    extraction whose spaced keys cannot be read is refused."""
+    spaced = spaced_keys(folder)
+    if spaced is None:
+        raise ScreenError(f"{folder.name}: the extraction lists no spaced keys "
+                          "and no spaced census is beside it")
+    return read_set(folder / "wiktionary_english_all.txt") | spaced
 
 
 def dump_date(version: str) -> dt.date:
@@ -173,9 +192,10 @@ def maintainer_edit(revisions: list[dict], accounts: set[str],
                     up_to: int | None = None) -> dict | None:
     """How a page is the maintainer's, from its revisions oldest first
     (`revid`, `timestamp`, `user`, `content`), up to revision `up_to`: it
-    was created by an account, or an account's edit took it from no English
-    section to one (the edit that added the section the page has at
-    `up_to`). None when neither."""
+    was created by an account, or an account's edit ever took it from no
+    English section to one (UPKEEP §12: such an entry is not counted in any
+    version, so a later removal and restoration by someone else does not
+    undo it). None when neither."""
     revs = [r for r in revisions if up_to is None or r["revid"] <= up_to]
     if not revs:
         return None
@@ -183,16 +203,13 @@ def maintainer_edit(revisions: list[dict], accounts: set[str],
     if account_name(first.get("user", "")) in accounts:
         return {"how": "created", "rev_id": first["revid"],
                 "rev_timestamp": first["timestamp"]}
-    added = None
     had = False
     for r in revs:
         has = bool(ENGLISH_HEADING.search(r.get("content") or ""))
-        if has and not had:
-            added = r
+        if has and not had and account_name(r.get("user", "")) in accounts:
+            return {"how": "added_english", "rev_id": r["revid"],
+                    "rev_timestamp": r["timestamp"]}
         had = has
-    if added is not None and had and account_name(added.get("user", "")) in accounts:
-        return {"how": "added_english", "rev_id": added["revid"],
-                "rev_timestamp": added["timestamp"]}
     return None
 
 
@@ -230,13 +247,27 @@ def page_revisions(http, page_id: int, up_to: int) -> list[dict]:
         data = _api(http, action="query", prop="revisions", pageids=str(page_id),
                     rvprop="ids|timestamp|user|content", rvslots="main",
                     rvdir="newer", rvlimit="50", rvendid=str(up_to), **cont)
-        for page in data.get("query", {}).get("pages", []):
+        pages = data["query"].get("pages", [])
+        if not pages:
+            raise ScreenError(f"page {page_id}: the API returned no page")
+        for page in pages:
+            if page.get("missing") or page.get("invalid"):
+                raise ScreenError(f"page {page_id}: the API has no such page "
+                                  "(deleted or moved since the dump); a person "
+                                  "decides")
             for r in page.get("revisions", []):
+                main = r.get("slots", {}).get("main", {})
+                if "user" not in r or r.get("userhidden") or "content" not in main \
+                        or main.get("texthidden") or main.get("textmissing"):
+                    raise ScreenError(f"page {page_id}, revision {r.get('revid')}: "
+                                      "its author or text is not available; a "
+                                      "person decides")
                 out.append({"revid": r["revid"], "timestamp": r["timestamp"],
-                            "user": r.get("user", ""),
-                            "content": r.get("slots", {}).get("main", {})
-                            .get("content", "")})
+                            "user": r["user"], "content": main["content"]})
         if "continue" not in data:
+            if not out or out[-1]["revid"] != up_to:
+                raise ScreenError(f"page {page_id}: the API's history does not "
+                                  f"reach revision {up_to}, the dump's")
             return out
         cont = {"rvcontinue": data["continue"]["rvcontinue"]}
 
@@ -409,11 +440,12 @@ def _english_set_of(ctx, ws, pin) -> set[str]:
     it (its `cache/wiktionary/`, or a `cache/derived/` whose meta records no
     screen), else the archived dump extracted into the workspace."""
     from ceol.ingest import wiktionary_english
-    files = [f for f in pin.files if f.role in (None, "dump", "sha256sums")]
     for folder in (Path(ctx.previous_pin) / "cache" / "wiktionary",
                    Path(ctx.previous_pin) / "cache" / "derived"):
         meta_path = folder / "wiktionary_english.meta.json"
-        if not meta_path.exists():
+        if not meta_path.exists() or \
+                not (folder / "wiktionary_english_all.txt").exists() or \
+                spaced_keys(folder) is None:
             continue
         meta = json.loads(meta_path.read_text())
         if "screens" in meta:
@@ -421,15 +453,20 @@ def _english_set_of(ctx, ws, pin) -> set[str]:
         if any(f.sha256 == meta.get("artifact_sha256") for f in pin.files):
             return english_keys(folder)
     out = ws.data / "cache" / f"wiktionary-{pin.version}"
-    if not (out / "wiktionary_english_all.txt").exists():
-        from .steps import _archived
+    if not (out / "wiktionary_english.meta.json").exists():
+        from .steps import _archived, stage_export
         out.mkdir(parents=True, exist_ok=True)
-        sums = [f for f in files if f.role == "sha256sums"]
+        sums = [f for f in pin.files if f.role == "sha256sums"]
         if sums:
-            path = _archived(ctx, sums[0].archive_path)
+            # every part with its pinned sha256, as a new cut's export is
+            entries = [{"path": _archived(ctx, f.archive_path), "name": f.name,
+                        "sha256": f.sha256}
+                       for f in pin.files if f.role in ("sha256sums", "part")]
+            path = stage_export(entries, ws.inputs /
+                                f"wiktionary-export-{pin.version}", sums[0].name)
             wiktionary_english.run(sha256sums=path, out_dir=out, log=ctx.log)
         else:
-            f = files[0]
+            f = next(f for f in pin.files if f.role in (None, "dump"))
             wiktionary_english.run(dump=_archived(ctx, f.archive_path),
                                    out_dir=out, pin=f.sha256, log=ctx.log)
     return english_keys(out)

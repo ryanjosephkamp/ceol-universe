@@ -87,6 +87,24 @@ def test_wikimedia_skips_a_run_whose_dump_is_not_done():
     assert got["version"] == "20261101"
 
 
+def test_a_waiting_pages_articles_dump_falls_back_to_the_older_run():
+    # the newest run's dump has not started, so it lists no file yet: the
+    # older finished run is the latest version, not a File Export
+    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
+    status["jobs"]["articlesdumprecombine"]["status"] = "waiting"
+    status["jobs"]["articlesdumprecombine"]["files"] = {}
+    pages = _wikimedia_pages(**{f"{WM}/20261201/dumpstatus.json": json.dumps(status),
+                                f"{WM}/20261101/dumpstatus.json":
+                                    _saved("wikimedia-enwiktionary-20260801-"
+                                           "dumpstatus.json").replace(
+                                        "20260801", "20261101")})
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 12, 6), SavedPages(pages))
+    assert got["version"] == "20261101"
+    assert got["input_kind"] == "pages_articles"
+
+
 def test_wikimedia_does_not_look_past_the_cut():
     src = _source("wiktionary_english", "wikimedia_run",
                   dump_file="pages-articles.xml.bz2")

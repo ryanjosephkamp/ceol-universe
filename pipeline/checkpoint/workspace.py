@@ -62,7 +62,8 @@ def place(src: Path, dest: Path, sha256: str | None = None) -> Path:
         shutil.copyfile(src, tmp)
     if sha256 is not None and sha256_file(tmp) != sha256:
         tmp.unlink()
-        raise WorkspaceError(f"{src}: its sha256 is not the pinned one")
+        raise WorkspaceError(f"the copy of the input with sha256 "
+                             f"{sha256[:12]}… does not hash to it")
     os.replace(tmp, dest)
     return dest
 

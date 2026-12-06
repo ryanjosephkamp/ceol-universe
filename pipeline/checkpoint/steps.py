@@ -277,11 +277,20 @@ def pinned_files(ctx: Context) -> dict[str, dict]:
     return out
 
 
+def stage_export(entries, folder: Path, sums_name: str) -> Path:
+    """A File Export's files placed in one folder, each held to its recorded
+    sha256 (`place` refuses a copy that differs). Returns its SHA256SUMS."""
+    for e in entries:
+        place(Path(e["path"]), folder / e["name"], e["sha256"])
+    return folder / sums_name
+
+
 def _archived(ctx: Context, rel: str) -> Path:
     for root in ctx.roots:
         if root.mounted and (root.path / rel).exists():
             return root.path / rel
-    raise StepError(f"{rel} is in no mounted archive root")
+    raise StepError("an archived input is in no mounted archive root "
+                    "(its path is in the registry)")
 
 
 # ---------------------------------------------------------------------------
@@ -332,9 +341,11 @@ def step_derive(ctx: Context) -> list[Path]:
                       "derived_sha256": expect if ctx.mode == "reproduce" else None}
     wk_files = files["wiktionary_english"]["files"]
     if "sha256sums" in wk_files:
-        # a File Export: its parts lie beside its SHA256SUMS
+        # a File Export: SHA256SUMS and every part placed side by side, each
+        # held to the sha256 recorded when it was fetched and verified
         wk = wk_files["sha256sums"]
-        wk_input = {"sha256sums": wk["path"]}
+        wk_input = {"sha256sums": str(stage_export(
+            wk_files.values(), ws.inputs / "wiktionary-export", wk["name"]))}
     else:
         wk = next(iter(wk_files.values()))
         wk_input = {"dump": wk["path"], "pin": wk["sha256"]}
@@ -466,20 +477,29 @@ MEASURED_SETS = tuple(n for n in CENSUS_FILES if not n.endswith(".meta.json")) +
 
 def set_changes(derived: Path, previous: Path) -> dict[str, dict]:
     """Each measured set that differs from the previous pin's: its size
-    then and now. The spaced set, new with the command, is compared only
-    where the previous pin wrote one."""
-    from .screens import read_set
+    then and now. The spaced set, new with the command, is read from the
+    previous pin's spaced census where the pin wrote no spaced set (the
+    census lists the same keys); with neither, it counts as changed."""
+    from .screens import read_set, spaced_keys
     out = {}
     for name in MEASURED_SETS:
         old_path, new_path = previous / name, derived / name
-        if not old_path.exists():
-            if name == "wiktionary_english_spaced.txt" or not new_path.exists():
-                continue
-        elif new_path.exists() and sha256_file(old_path) == sha256_file(new_path):
+        if name == "wiktionary_english_spaced.txt":
+            old = spaced_keys(previous)
+            new = read_set(new_path) if new_path.exists() else set()
+            if old is None:
+                out[name] = {"before": None, "now": len(new)}
+            elif old != new:
+                out[name] = {"before": len(old), "now": len(new)}
+            continue
+        if not old_path.exists() and not new_path.exists():
+            continue
+        if old_path.exists() and new_path.exists() and \
+                sha256_file(old_path) == sha256_file(new_path):
             continue
         old = read_set(old_path) if old_path.exists() else set()
-        new = read_set(new_path)
-        if old != new:
+        new = read_set(new_path) if new_path.exists() else set()
+        if old != new or old_path.exists() != new_path.exists():
             out[name] = {"before": len(old), "now": len(new)}
     return out
 
@@ -541,7 +561,8 @@ def step_pin_release(ctx: Context) -> list[Path]:
         # a folder a stopped run left is rebuilt, never read
         replace = ("--replace",) if rel.exists() else ()
         ws.run(f"08-release-{version}", "research.release.build_release",
-               "--version", version, *replace)
+               "--version", version, "--built-on", built_on(ctx, version),
+               *replace)
         outputs += sorted(p for p in rel.iterdir() if p.is_file())
     open_dir = ctx.ckpt.path("release", "open")
     if open_dir.exists():
@@ -551,6 +572,18 @@ def step_pin_release(ctx: Context) -> list[Path]:
     outputs += sorted(p for p in open_dir.rglob("*") if p.is_file())
     outputs.append(_public_history(ctx, ws))
     return outputs
+
+
+def built_on(ctx: Context, version: str) -> str:
+    """The date a release record states, fixed so that a rebuild on another
+    day writes the same record: a new cut's date, or, in a reproduction,
+    the date the committed record states."""
+    if ctx.mode == "run":
+        return ctx.ckpt.cut.isoformat()
+    commit = read_json(ctx.ckpt.path("preflight.json"))["commit"]
+    record = json.loads(_git(ctx.repo, "show", f"{commit}:pipeline/research/"
+                             f"release/release_v{version}.json"))
+    return record["built_on"]
 
 
 def _public_history(ctx: Context, ws: Workspace) -> Path:
@@ -754,6 +787,9 @@ STEPS = (
 )
 #: the steps a reproduction runs
 REPRODUCE = (0, 4, 5, 6, 7, 8, 9, 10)
+#: the steps that run every time: the assertions hash files that earlier
+#: steps' markers do not cover, so a kept result could be stale
+ALWAYS_RUN = (9,)
 
 
 def run_steps(ctx: Context, numbers: tuple[int, ...],
@@ -762,13 +798,25 @@ def run_steps(ctx: Context, numbers: tuple[int, ...],
         removed = ctx.ckpt.clear_from(from_step)
         if removed:
             ctx.log(f"[checkpoint] cleared {', '.join(removed)}")
+    started = ctx.ckpt.path("preflight.json")
+    if ctx.ckpt.marker(0, "preflight").exists() and started.exists() \
+            and ctx.repo is not None:
+        # the builders run from the commit step 0 recorded, the steps from
+        # this checkout: a resume on other code would mix the two
+        was = read_json(started).get("commit")
+        now = _git(ctx.repo, "rev-parse", "HEAD").strip()
+        if was and was != now:
+            raise StepError(f"this checkpoint was started on commit {was[:10]}, "
+                            f"and the checkout is at {now[:10]}: give "
+                            "--from-step 0 to run every step again on this code")
     rerun = False
     for number, name, fn in STEPS:
         if number not in numbers:
             continue
         if to_step is not None and number > to_step:
             break
-        if not rerun and ctx.ckpt.is_done(number, name):
+        if not rerun and number not in ALWAYS_RUN and \
+                ctx.ckpt.is_done(number, name):
             ctx.log(f"[checkpoint] step {number} ({name}): done, kept")
             continue
         rerun = True

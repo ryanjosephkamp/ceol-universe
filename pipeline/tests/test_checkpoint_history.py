@@ -114,3 +114,27 @@ def test_the_history_writes_the_same_bytes_twice(tmp_path):
     b = H.write(_first(), tmp_path / "b.parquet")
     assert a.read_bytes() == b.read_bytes()
     assert pq.read_table(a).equals(_first())
+
+
+def test_a_checkpoint_with_no_events_still_counts_as_an_observation():
+    h = H.append(_first(), {"panel_a": {"apple", "river"}}, V2, "2027-08-01",
+                 sources_measured={"panel_a"})
+    assert H.counts(h, "2027-08-01") == {}
+    assert H.checkpoints_of(h) == ["2026-11-14", "2027-08-01"]
+    assert H.views(h, "river", "panel_a")["last_observed"] == "2027-08-01"
+    # and it may not be appended twice, or out of order
+    with pytest.raises(H.HistoryError):
+        H.append(h, {"panel_a": {"apple"}}, V2, "2027-08-01")
+    with pytest.raises(H.HistoryError):
+        H.append(h, {"panel_a": {"apple"}}, V2, "2027-02-01")
+
+
+def test_a_new_cut_never_backfills(tmp_path):
+    import datetime as dt
+    from types import SimpleNamespace
+    from checkpoint.layout import Checkpoint
+    ctx = SimpleNamespace(mode="run", previous_history=None,
+                          previous_pin=tmp_path, registry=None,
+                          ckpt=Checkpoint(tmp_path, dt.date(2027, 8, 1)))
+    with pytest.raises(H.HistoryError, match="previous listing history"):
+        H.checkpoint_history(ctx, SimpleNamespace(data=tmp_path))
