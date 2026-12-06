@@ -549,9 +549,40 @@ def test_step_3_is_done_only_while_every_root_keeps_its_copy(tmp_path):
     # list, so unmounting it never forces a rerun
     assert mac.path / e.rel in outputs and drive.path / e.rel not in outputs
     assert S.archive_lines_hold(ctx)
+    # a mounted optional root's copy that changed: step 3 is not done, and
+    # running it again stops on the copy rather than replace it
+    (drive.path / e.rel).write_bytes(b"alphb\n")
+    assert not S.archive_lines_hold(ctx)
+    with pytest.raises(A.ArchiveError, match="never replaced"):
+        S.step_archive(ctx)
+    (drive.path / e.rel).write_bytes(b"alpha\n")
+    assert S.archive_lines_hold(ctx)
     # a manifest line lost from the required root: step 3 is not done
     (mac.path / A.MANIFEST).write_text("")
     assert not S.archive_lines_hold(ctx)
+
+
+def test_sync_re_hashes_every_copy_a_root_already_holds(tmp_path):
+    mac, drive = _roots(tmp_path, drive_mounted=True)
+    e = _file(tmp_path / "fetched", "a.txt", b"alpha\n")
+    A.add([mac, drive], [e], tmp_path / "pending", log=lambda *_: None)
+    report = A.sync([mac, drive], tmp_path / "pending", log=lambda *_: None)
+    assert report["ssd"]["rechecked"] == ["lists/a.txt"]
+    (drive.path / e.rel).write_bytes(b"alphb\n")      # the drive's bytes changed
+    with pytest.raises(A.ArchiveError, match="never replaced"):
+        A.sync([mac, drive], tmp_path / "pending", log=lambda *_: None)
+    assert (drive.path / e.rel).read_bytes() == b"alphb\n"
+
+
+def test_a_workspace_copy_of_an_earlier_source_is_replaced(tmp_path):
+    from checkpoint.workspace import place
+    a, b = tmp_path / "pin-a.parquet", tmp_path / "pin-b.parquet"
+    a.write_bytes(b"rows of pin a\n")
+    b.write_bytes(b"rows of pin b\n")
+    dest = tmp_path / "work" / "universe.parquet"
+    place(a, dest)
+    place(b, dest)                     # no sha256 given: held to the source's
+    assert dest.read_bytes() == b"rows of pin b\n"
 
 
 def test_a_resume_with_other_settings_is_refused(tmp_path, monkeypatch):

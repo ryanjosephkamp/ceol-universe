@@ -41,12 +41,16 @@ class WorkspaceError(RuntimeError):
 
 def place(src: Path, dest: Path, sha256: str | None = None) -> Path:
     """Put a copy of src at dest (a clone where possible), checked against
-    sha256 where given. An existing dest with the right bytes is kept."""
+    sha256, or else against src's own sha256. An existing dest with the
+    right bytes is kept; one with other bytes (an earlier source's) is
+    replaced."""
     src, dest = Path(src), Path(dest)
+    if sha256 is None:
+        sha256 = sha256_file(src)
     if dest.is_symlink():
         dest.unlink()
     if dest.exists():
-        if sha256 is None or sha256_file(dest) == sha256:
+        if sha256_file(dest) == sha256:
             return dest
         dest.unlink()
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -60,7 +64,7 @@ def place(src: Path, dest: Path, sha256: str | None = None) -> Path:
     if not cloned:
         tmp.unlink(missing_ok=True)
         shutil.copyfile(src, tmp)
-    if sha256 is not None and sha256_file(tmp) != sha256:
+    if sha256_file(tmp) != sha256:
         tmp.unlink()
         raise WorkspaceError(f"the copy of the input with sha256 "
                              f"{sha256[:12]}… does not hash to it")

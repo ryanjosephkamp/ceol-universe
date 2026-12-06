@@ -90,13 +90,15 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
         status = json.loads(http.get_text(f"{WIKIMEDIA}/{wiki}/{run}/dumpstatus.json"))
         entry = status.get("jobs", {}).get(task)
         name = f"{wiki}-{run}-{dump_file}"
-        if entry is not None and entry.get("status") != "done":
+        if entry is not None and entry.get("status") not in FINISHED:
             continue                      # still running: an older run may do
         if entry is None and any(j.get("status") not in FINISHED
                                  for j in status.get("jobs", {}).values()):
             continue                      # a run in progress may list it later
-        if entry is None or name not in entry.get("files", {}):
-            # a finished run without the file: the format has ended there
+        if entry is None or entry.get("status") != "done" or \
+                name not in entry.get("files", {}):
+            # a finished run without the file (its dump failed or was
+            # skipped, or the format has ended there): that month's export
             if dump_file == "pages-articles.xml.bz2":
                 try:
                     return resolve_file_export(source, run, cut, http, wiki)

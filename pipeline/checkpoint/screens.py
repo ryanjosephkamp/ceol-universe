@@ -30,6 +30,7 @@ written to a file, a log, or a record.
 from __future__ import annotations
 
 import calendar
+import contextlib
 import datetime as dt
 import json
 import re
@@ -459,6 +460,22 @@ def checkpoint_screens(ctx) -> list[Path]:
     return outputs + [pending_path, mine_path, summary]
 
 
+@contextlib.contextmanager
+def _retrieved_on(day):
+    """The extraction's meta records the pin's own retrieval date, never
+    the day it runs."""
+    from ceol.ingest import common
+    before = common.RETRIEVED.get("wiktionary_english")
+    common.RETRIEVED["wiktionary_english"] = day.isoformat()
+    try:
+        yield
+    finally:
+        if before is None:
+            common.RETRIEVED.pop("wiktionary_english", None)
+        else:
+            common.RETRIEVED["wiktionary_english"] = before
+
+
 def _english_set_of(ctx, ws, pin) -> set[str]:
     """An earlier dump's English keys, as extracted, before any screen: the
     previous pin's extraction when it read that dump and no screen touched
@@ -488,19 +505,23 @@ def _english_set_of(ctx, ws, pin) -> set[str]:
         if out.exists():
             shutil.rmtree(out)
         out.mkdir(parents=True)
-        sums = [f for f in pin.files if f.role == "sha256sums"]
-        if sums:
-            # every part with its pinned sha256, as a new cut's export is
-            entries = [{"path": _archived(ctx, f.archive_path), "name": f.name,
-                        "sha256": f.sha256}
-                       for f in pin.files if f.role in ("sha256sums", "part")]
-            path = stage_export(entries, ws.inputs /
-                                f"wiktionary-export-{pin.version}", sums[0].name)
-            wiktionary_english.run(sha256sums=path, out_dir=out, log=ctx.log)
-        else:
-            f = next(f for f in pin.files if f.role in (None, "dump"))
-            wiktionary_english.run(dump=_archived(ctx, f.archive_path),
-                                   out_dir=out, pin=f.sha256, log=ctx.log)
+        with _retrieved_on(pin.retrieved):
+            sums = [f for f in pin.files if f.role == "sha256sums"]
+            if sums:
+                # every part with its pinned sha256, as a new cut's export is
+                entries = [{"path": _archived(ctx, f.archive_path),
+                            "name": f.name, "sha256": f.sha256}
+                           for f in pin.files
+                           if f.role in ("sha256sums", "part")]
+                path = stage_export(entries, ws.inputs /
+                                    f"wiktionary-export-{pin.version}",
+                                    sums[0].name)
+                wiktionary_english.run(sha256sums=path, out_dir=out,
+                                       log=ctx.log)
+            else:
+                f = next(f for f in pin.files if f.role in (None, "dump"))
+                wiktionary_english.run(dump=_archived(ctx, f.archive_path),
+                                       out_dir=out, pin=f.sha256, log=ctx.log)
         (out / COMPLETE).write_text(json.dumps(
             {p.name: sha256_file(p) for p in sorted(out.iterdir())
              if p.name != COMPLETE}, indent=1) + "\n")

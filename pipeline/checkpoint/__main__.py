@@ -34,7 +34,7 @@ from .resolve import ResolveError
 from .screens import ScreenError
 from .workspace import WorkspaceError
 from .layout import Checkpoint, read_json
-from .steps import REPRODUCE, STEPS, Context, StepError, run_steps
+from .steps import REPRODUCE, STEPS, Context, StepError, kept, run_steps
 
 #: the folder name of a reproduction, in place of a cut date
 REPRODUCE_NAME = "reproduce"
@@ -138,7 +138,8 @@ def main(argv: list[str] | None = None) -> int:
                 if mode == "reproduce" and number not in REPRODUCE:
                     continue
                 marker = ctx.ckpt.marker(number, name)
-                state = "done" if ctx.ckpt.is_done(number, name) else (
+                # the test a resume uses: a step shown done is kept
+                state = "done" if kept(ctx, number, name) else (
                     "stale" if marker.exists() else "not run")
                 print(f"{number:2d} {name:12s} {state}")
             return 0

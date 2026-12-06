@@ -355,7 +355,9 @@ def add(roots: list[Root], entries: list[Entry], pending_dir: Path,
 
 def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
     """Copy each root's pending files from the first required root, re-hash
-    each copy against that root's manifest, and clear the list."""
+    each copy against that root's manifest, and clear the list. Every file a
+    mounted root already holds is re-hashed too: one whose bytes changed
+    stops the sync (an archived input is never replaced)."""
     source = next(r for r in roots if r.required)
     if not source.mounted:
         raise ArchiveError(f"the source root `{source.name}` is not there")
@@ -365,21 +367,27 @@ def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
         if root is source:
             continue
         pending = read_pending(pending_dir, root)
+        recheck: list[Entry] = []
         if root.mounted:
             # every file the source root lists that this root's manifest
             # lacks, pending or not: a root can miss files archived before
             # it was added, and a copy stopped before its manifest line
-            # leaves the file without the line (put() re-hashes it there)
+            # leaves the file without the line (put() re-hashes it there).
+            # A listed file that is there is re-hashed; one that is gone is
+            # copied again.
             listed = {e.rel for e in pending}
             held = read_manifest(root.path)
-            for rel, digest in sorted(manifest.items()):
-                if rel in held and (root.path / rel).exists():
-                    continue              # a listed file that is gone is copied
-                rel = rel.removeprefix("./")
-                if rel not in listed:
-                    pending.append(Entry(rel=rel, sha256=digest,
-                                         bytes=(source.path / rel).stat().st_size))
-        if not pending:
+            for key, digest in sorted(manifest.items()):
+                rel = key.removeprefix("./")
+                if rel in listed:
+                    continue
+                entry = Entry(rel=rel, sha256=digest,
+                              bytes=(source.path / rel).stat().st_size)
+                if key in held and (root.path / rel).exists():
+                    recheck.append(entry)
+                else:
+                    pending.append(entry)
+        if not pending and not recheck:
             report[root.name] = {"pending": 0}
             continue
         if not root.mounted:
@@ -390,6 +398,9 @@ def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
         left = list(pending)
         copied, present = [], []
         with _one_writer(pending_dir, root):
+            for e in recheck:             # re-hashed; never replaced
+                if put(root, e, source.path / e.rel) == "copied":
+                    copied.append(e.rel)
             for e in pending:
                 listed = manifest.get("./" + e.rel)
                 if listed != e.sha256:
@@ -402,9 +413,12 @@ def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
                 left.remove(e)
                 write_pending(pending_dir, root, left)
         log(f"[archive-sync] `{root.name}`: {len(copied)} copied, "
-            f"{len(present)} already there; each re-hashed against the manifest")
+            f"{len(present)} already there, {len(recheck)} held before; each "
+            "re-hashed against the manifest")
         report[root.name] = {"mounted": True, "copied": copied,
-                             "present": present, "pending": len(left)}
+                             "present": present,
+                             "rechecked": sorted(e.rel for e in recheck),
+                             "pending": len(left)}
     return report
 
 

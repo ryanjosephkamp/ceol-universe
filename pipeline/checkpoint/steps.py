@@ -273,14 +273,25 @@ def step_archive(ctx: Context) -> list[Path]:
 
 def archive_lines_hold(ctx: Context) -> bool:
     """Every fetched file is still listed, with its sha256, in every
-    required root's manifest."""
+    required root's manifest; in a mounted optional root, each is either on
+    its pending-copy list or listed there with a copy that still hashes to
+    it (a changed copy makes step 3 run again, and step 3 stops on it)."""
     fetched = read_json(ctx.ckpt.path("fetch.json"))
     for root in ctx.roots:
-        if not root.required:
-            continue
+        if not root.required and not root.mounted:
+            continue                      # its pending list keeps its copies
         listed = archive_mod.read_manifest(root.path)
+        pending = set() if root.required else \
+            {e.rel for e in archive_mod.read_pending(ctx.pending_dir, root)}
         for item in fetched["files"]:
-            if listed.get("./" + item["archive_path"]) != item["sha256"]:
+            rel = item["archive_path"]
+            if rel in pending:
+                continue
+            if listed.get("./" + rel) != item["sha256"]:
+                return False
+            copy = root.path / rel
+            if not root.required and (not copy.exists() or
+                                      sha256_file(copy) != item["sha256"]):
                 return False
     return True
 
@@ -862,6 +873,13 @@ ALWAYS_RUN = (9,)
 KEPT_CHECKS = {"archive": archive_lines_hold, "measure": carried_aggregate_holds}
 
 
+def kept(ctx: Context, number: int, name: str) -> bool:
+    """A step is kept on a resume while its outputs keep their recorded
+    sha256 and its own further check, if it has one, holds."""
+    return ctx.ckpt.is_done(number, name) and \
+        KEPT_CHECKS.get(name, lambda _ctx: True)(ctx)
+
+
 def run_steps(ctx: Context, numbers: tuple[int, ...],
               from_step: int | None = None, to_step: int | None = None) -> None:
     if from_step is not None:
@@ -897,9 +915,7 @@ def run_steps(ctx: Context, numbers: tuple[int, ...],
             continue
         if to_step is not None and number > to_step:
             break
-        if not rerun and number not in ALWAYS_RUN and \
-                ctx.ckpt.is_done(number, name) and \
-                KEPT_CHECKS.get(name, lambda _ctx: True)(ctx):
+        if not rerun and number not in ALWAYS_RUN and kept(ctx, number, name):
             ctx.log(f"[checkpoint] step {number} ({name}): done, kept")
             continue
         rerun = True

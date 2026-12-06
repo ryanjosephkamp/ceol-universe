@@ -103,8 +103,19 @@ def verify(path: Path, provider_checksum: str | None,
                          f"{expected}; refused")
 
 
+def plain_name(name: str, label: str) -> str:
+    """A provider's file name as one plain name: never a path, so a
+    download stays in its own folder."""
+    if not name or name in (".", "..") or "/" in name or "\\" in name \
+            or "\0" in name:
+        raise FetchError(f"{label}: the provider gives a file name that is not "
+                         "a plain name; refused")
+    return name
+
+
 def fetch_one(http, item: dict, folder: Path, label: str | None = None) -> dict:
-    label = label or item["name"]
+    label = label or item.get("name") or "a file"
+    plain_name(item.get("name", ""), label)
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / item["name"]
     if not item.get("provider_checksum"):
@@ -138,6 +149,16 @@ def fetch_all(resolved: dict, raw_dir: Path, http, registry, roots,
         source = registry[item["source"]]
         if item.get("unchanged"):
             pin = source.pin
+            # the same version: the provider's checksums now must still be
+            # the archived copy's (a file republished under one name stops)
+            stated = {f["name"]: f.get("provider_checksum")
+                      for f in item.get("files", [])}
+            pinned_names = {f.name for f in pin.files} if pin else set()
+            extra = sorted(set(stated) - pinned_names)
+            if extra:
+                raise FetchError(f"{shown(source, extra[0])}: the provider lists "
+                                 "a file the pin of this version lacks; a "
+                                 "person decides")
             for f in pin.files if pin else ():
                 if not f.archive_path:
                     continue
@@ -150,6 +171,15 @@ def fetch_all(resolved: dict, raw_dir: Path, http, registry, roots,
                 if sha256_file(path) != f.sha256:
                     raise FetchError(f"{shown(source, f.name)}: the archived copy no "
                                      "longer has its pinned sha256")
+                if stated.get(f.name):
+                    try:
+                        verify(path, stated[f.name], shown(source, f.name))
+                    except FetchError:
+                        raise FetchError(
+                            f"{shown(source, f.name)}: the provider now states "
+                            "another checksum for this version; an archived "
+                            "input is never replaced, so a person decides") \
+                            from None
                 out["files"].append({
                     "source": source.id, "version": pin.version,
                     "retrieved": pin.retrieved.isoformat(), "name": f.name,

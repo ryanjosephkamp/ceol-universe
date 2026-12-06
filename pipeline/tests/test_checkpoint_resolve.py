@@ -339,3 +339,68 @@ def test_an_export_folder_not_published_yet_sends_the_resolver_to_the_older_dump
     got = V.resolve_wikimedia(src, dt.date(2026, 11, 30),
                               NotYet(_ended_run_pages("20260801 20261101")))
     assert got["version"] == "20260801"
+
+
+def test_a_skipped_pages_articles_dump_goes_to_that_month_s_file_export():
+    # the November run finished but skipped the dump: that month's export,
+    # complete by the cut, is newer than any older run's dump
+    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
+    status["jobs"]["articlesdumprecombine"]["status"] = "skipped"
+    status["jobs"]["articlesdumprecombine"]["files"] = {}
+    pages = _ended_run_pages("20260801 20261101", **{
+        f"{WM}/20261101/dumpstatus.json": json.dumps(status)})
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
+    assert got["version"] == "2026-11-01"
+    assert got["input_kind"] == "file_export"
+
+
+@pytest.mark.parametrize("name", ["/elsewhere/kept.txt", "../kept.txt", "..",
+                                  "a/b.txt", ""])
+def test_a_provider_file_name_that_is_not_a_plain_name_is_refused(tmp_path, name):
+    kept = tmp_path / "kept.txt"
+    kept.write_bytes(b"archived\n")
+    if name.startswith("/"):
+        name = str(kept)
+    item = {"name": name, "url": "https://example.invalid/x",
+            "provider_checksum": "sha256:" + "0" * 64}
+    with pytest.raises(F.FetchError, match="plain name"):
+        F.fetch_one(SavedPages({}, {item["url"]: b"other\n"}), item,
+                    tmp_path / "raw")
+    assert kept.read_bytes() == b"archived\n"
+
+
+def _unchanged(tmp_path: Path, stated: str):
+    """An active source whose resolved version is its pin's, with its
+    archived copy in a root, and the provider's checksum now `stated`."""
+    from checkpoint.archive import MANIFEST, Root
+    from checkpoint.registry import Pin, PinFile
+    body = b"alpha\n"
+    root = Root("mac", tmp_path / "mac", required=True)
+    (root.path / "lists").mkdir(parents=True)
+    (root.path / "lists" / "list.txt").write_bytes(body)
+    (root.path / MANIFEST).touch()        # a root as it is set up
+    src = _source("panel", "scowl_release")
+    src.pins = [Pin(version="1", retrieved=dt.date(2026, 8, 1), files=(
+        PinFile(name="list.txt", sha256=hashlib.sha256(body).hexdigest(),
+                bytes=len(body), archive_path="lists/list.txt"),))]
+    resolved = {"sources": [{"source": "panel", "version": "1",
+                             "unchanged": True, "files": [{
+                                 "name": "list.txt",
+                                 "url": "https://example.invalid/list.txt",
+                                 "provider_checksum": stated}]}]}
+    return resolved, {"panel": src}, [root]
+
+
+def test_a_version_republished_with_another_checksum_stops(tmp_path):
+    body = b"alpha\n"
+    resolved, registry, roots = _unchanged(
+        tmp_path, "md5:" + hashlib.md5(body).hexdigest())
+    got = F.fetch_all(resolved, tmp_path / "raw", SavedPages({}), registry,
+                      roots, log=lambda *_: None)
+    assert got["files"][0]["archived_already"] is True
+    resolved, registry, roots = _unchanged(tmp_path / "b", "md5:" + "0" * 32)
+    with pytest.raises(F.FetchError, match="another checksum"):
+        F.fetch_all(resolved, tmp_path / "b" / "raw", SavedPages({}), registry,
+                    roots, log=lambda *_: None)

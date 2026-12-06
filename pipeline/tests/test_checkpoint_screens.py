@@ -272,3 +272,13 @@ def test_an_extraction_counts_only_while_its_stamp_holds(tmp_path):
     assert S._whole(folder)
     (folder / "wiktionary_english_all.txt").unlink()   # a file lost
     assert not S._whole(folder)
+
+
+def test_an_earlier_dump_s_extraction_records_its_pin_s_retrieval_date():
+    import datetime as dt
+    from ceol.ingest import common
+    from checkpoint.screens import _retrieved_on
+    before = dict(common.RETRIEVED)
+    with _retrieved_on(dt.date(2026, 3, 2)):
+        assert common.RETRIEVED["wiktionary_english"] == "2026-03-02"
+    assert common.RETRIEVED == before
