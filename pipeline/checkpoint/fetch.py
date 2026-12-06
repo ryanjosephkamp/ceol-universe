@@ -114,7 +114,7 @@ def fetch_one(http, item: dict, folder: Path, label: str | None = None) -> dict:
         dest.unlink()
     try:
         http.download(item["url"], dest)
-    except OSError as e:
+    except Exception as e:                # urllib's errors can quote the URL
         raise FetchError(f"{label}: the download failed "
                          f"({type(e).__name__})") from None
     try:

@@ -26,7 +26,9 @@ source's archive paths stay in the private overlay.
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import fcntl
 import os
 import shutil
 import subprocess
@@ -248,6 +250,21 @@ def put(root: Root, entry: Entry, src: Path) -> str:
     return "copied"
 
 
+@contextlib.contextmanager
+def _one_writer(pending_dir: Path, root: Root):
+    """Hold a root's writer lock for the duration: an advisory lock on a file
+    in the private registry folder (on this machine's own disk, whatever
+    the root's volume), released when the process ends however it ends."""
+    path = Path(pending_dir).parent / "locks" / f"{root.name}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 # ---------------------------------------------------------------------------
 # The pending-copy lists
 # ---------------------------------------------------------------------------
@@ -329,8 +346,9 @@ def add(roots: list[Root], entries: list[Entry], pending_dir: Path,
                                  "pending": sorted(e.rel for e in entries)}
             continue
         done = {"copied": [], "present": []}
-        for e in entries:
-            done[put(root, e, e.src)].append(e.rel)
+        with _one_writer(pending_dir, root):
+            for e in entries:
+                done[put(root, e, e.src)].append(e.rel)
         report[root.name] = {"mounted": True, **done}
     return report
 
@@ -355,8 +373,8 @@ def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
             listed = {e.rel for e in pending}
             held = read_manifest(root.path)
             for rel, digest in sorted(manifest.items()):
-                if rel in held:
-                    continue
+                if rel in held and (root.path / rel).exists():
+                    continue              # a listed file that is gone is copied
                 rel = rel.removeprefix("./")
                 if rel not in listed:
                     pending.append(Entry(rel=rel, sha256=digest,
@@ -371,16 +389,18 @@ def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
             continue
         left = list(pending)
         copied, present = [], []
-        for e in pending:
-            listed = manifest.get("./" + e.rel)
-            if listed != e.sha256:
-                raise ArchiveError(f"{shown(e.sha256)} is pending for "
-                                   f"`{root.name}`, but `{source.name}`'s "
-                                   "manifest lists another sha256 at its path")
-            src = source.path / e.rel
-            (copied if put(root, e, src) == "copied" else present).append(e.rel)
-            left.remove(e)
-            write_pending(pending_dir, root, left)
+        with _one_writer(pending_dir, root):
+            for e in pending:
+                listed = manifest.get("./" + e.rel)
+                if listed != e.sha256:
+                    raise ArchiveError(f"{shown(e.sha256)} is pending for "
+                                       f"`{root.name}`, but `{source.name}`'s "
+                                       "manifest lists another sha256 at its "
+                                       "path")
+                src = source.path / e.rel
+                (copied if put(root, e, src) == "copied" else present).append(e.rel)
+                left.remove(e)
+                write_pending(pending_dir, root, left)
         log(f"[archive-sync] `{root.name}`: {len(copied)} copied, "
             f"{len(present)} already there; each re-hashed against the manifest")
         report[root.name] = {"mounted": True, "copied": copied,

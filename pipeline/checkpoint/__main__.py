@@ -158,10 +158,11 @@ def main(argv: list[str] | None = None) -> int:
             WorkspaceError) as e:
         print(f"[checkpoint] stopped: {e}", file=sys.stderr)
         return 1
-    except OSError as e:
-        # an operating-system error names a file by its path, which can be a
-        # withheld source's archive path: the full error is written to the
-        # private registry folder, and the terminal gets its type only
+    except Exception as e:
+        # any other error (an operating-system error names a file by its
+        # path, a URL error quotes its URL, and either can be a withheld
+        # source's): the full error is written to the private registry
+        # folder, and the terminal gets its type only
         import traceback
         where = _abs(getattr(args, "private_registry", None) or
                      registry_mod.PRIVATE_REGISTRY) / "logs" / "last-error.txt"
@@ -171,8 +172,8 @@ def main(argv: list[str] | None = None) -> int:
             note = "the full error is in the private registry's logs/last-error.txt"
         except OSError:
             note = "the full error could not be written down"
-        print(f"[checkpoint] stopped: {type(e).__name__} (errno {e.errno}); "
-              f"{note}", file=sys.stderr)
+        print(f"[checkpoint] stopped: {type(e).__name__}; {note}",
+              file=sys.stderr)
         return 1
 
 

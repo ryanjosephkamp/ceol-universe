@@ -192,9 +192,23 @@ def step_preflight(ctx: Context) -> list[Path]:
         "free_bytes": free, "archive_roots": roots,
         "sources": sorted(s.id for s in ctx.registry),
         "python": sys.version.split()[0],
-        **({"previous_pin": str(ctx.previous_pin)} if ctx.previous_pin else {}),
+        "settings": settings(ctx),
     })
     return [out]
+
+
+def settings(ctx: Context) -> dict:
+    """What a checkpoint reads besides the code and the archive: a resume
+    with other settings would mix two checkpoints' inputs."""
+    history = ctx.previous_history
+    return {
+        "previous_pin": str(ctx.previous_pin) if ctx.previous_pin else None,
+        "previous_history": str(history) if history else None,
+        "previous_history_sha256": sha256_file(history)
+        if history and Path(history).exists() else None,
+        "private_registry": str(ctx.private_registry)
+        if ctx.private_registry else None,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +252,10 @@ def step_archive(ctx: Context) -> list[Path]:
     out.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
     rep = ctx.ckpt.path("archive.json")
     write_json(rep, report)
-    return [out, rep]
+    # the copies in every mounted root too: one lost makes step 3 run again
+    copies = [root.path / e.rel for root in ctx.roots if root.mounted
+              for e in entries]
+    return [out, rep] + copies
 
 
 # ---------------------------------------------------------------------------
@@ -444,6 +461,10 @@ def step_measure(ctx: Context) -> list[Path]:
         raise StepError("the previous pin's data folder is needed "
                         "(--previous-pin or CEOL_PREVIOUS_PIN)")
     carried = carry_previous_pin(ctx.previous_pin, ws.data)
+    gb, gb_sha = carried_aggregate(ctx, ws)
+    if sha256_file(gb) != gb_sha:
+        raise StepError("the previous pin's Google Books aggregate is not the "
+                        "one the committed features record names")
     if ctx.mode == "run":
         changes = set_changes(ws.data / "cache" / "derived",
                               Path(ctx.previous_pin) / "cache" / "derived")
@@ -620,6 +641,15 @@ def _compare(name: str, path: Path, expected: str | None,
             "sha256": got, "expected": expected}
 
 
+def carried_aggregate(ctx: Context, ws: Workspace) -> tuple[Path, str]:
+    """The carried Google Books aggregate, and the sha256 the committed
+    features record names for it."""
+    record = _committed_json(ctx, "pipeline/research/features/"
+                                  "features_manifest.json")
+    return (ws.data / "cache" / "derived" / record["gb"]["aggregate"],
+            record["gb"]["aggregate_sha256"])
+
+
 def committed_hashes(ctx: Context) -> dict[str, str]:
     """Each derived file the committed census records name a sha256 for:
     the census's derived sets, and the space census's anchors and spaced
@@ -681,6 +711,8 @@ def reproduction_checks(ctx: Context) -> list[dict]:
         "wordnet_beyond_frame.txt",
         ws.pipeline / "research" / "evidence" / "wordnet_beyond_frame.txt",
         evidence["artifacts"]["wordnet_beyond_frame_sha256"]))
+    gb, gb_sha = carried_aggregate(ctx, ws)
+    checks.append(_compare(f"carried/{gb.name}", gb, gb_sha))
     for name, _module, rec, keys in LAYERS:
         checks.append(_compare(name, ws.data / name,
                                _dig(_committed_json(ctx, rec), keys)))
@@ -818,6 +850,13 @@ def run_steps(ctx: Context, numbers: tuple[int, ...],
             raise StepError("the tree has uncommitted changes to tracked "
                             "files; a checkpoint resumes only on the committed "
                             "code it started on")
+        recorded = read_json(started).get("settings")
+        if recorded is not None and recorded != settings(ctx):
+            changed = sorted(k for k, v in settings(ctx).items()
+                             if recorded.get(k) != v)
+            raise StepError(f"this checkpoint was started with other settings "
+                            f"({', '.join(changed)}): give --from-step 0 to run "
+                            "every step again with these")
     rerun = False
     for number, name, fn in STEPS:
         if number not in numbers:

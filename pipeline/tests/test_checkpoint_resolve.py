@@ -143,15 +143,29 @@ def test_a_run_without_pages_articles_falls_back_to_the_file_export():
         "sha256:b772b0695b84eabb0887d0b116ab3cfd8bd2080704ff80055b81f34e90e6addc")
 
 
-def test_a_file_export_without_its_sha256sums_is_not_complete():
+def _ended_run_pages(cut_index: str, **over) -> dict[str, str]:
+    """A November run that finished without pages-articles, with only
+    `cut_index`'s runs listed."""
     status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
     del status["jobs"]["articlesdumprecombine"]
+    runs = "".join(f'<a href="{r}/">{r}/</a>\n' for r in cut_index.split())
+    return _wikimedia_pages(**{f"{WM}/": runs,
+                               f"{WM}/20261101/dumpstatus.json": json.dumps(status),
+                               **over})
+
+
+def test_a_file_export_without_its_sha256sums_is_not_complete():
     listing = _saved("file-export-enwiktionary-2026-11-01-bzip2.html").replace(
         'href="SHA256SUMS"', 'href="README"')
-    pages = _wikimedia_pages(**{f"{WM}/20261101/dumpstatus.json": json.dumps(status),
-                                f"{FE}/2026-11-01/xml/bzip2/": listing})
     src = _source("wiktionary_english", "wikimedia_run",
                   dump_file="pages-articles.xml.bz2")
+    # the older run's dump is the latest version on the cut date
+    pages = _ended_run_pages("20260801 20261101",
+                             **{f"{FE}/2026-11-01/xml/bzip2/": listing})
+    got = V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
+    assert got["version"] == "20260801"
+    # with no older run, the export's state is the reason given
+    pages = _ended_run_pages("20261101", **{f"{FE}/2026-11-01/xml/bzip2/": listing})
     with pytest.raises(V.ResolveError, match="SHA256SUMS"):
         V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
 
@@ -267,13 +281,14 @@ def test_a_run_finished_after_the_cut_is_not_the_cut_s_version():
 
 
 def test_a_file_export_completed_after_the_cut_is_refused():
-    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
-    del status["jobs"]["articlesdumprecombine"]
-    pages = _wikimedia_pages(**{f"{WM}/20261101/dumpstatus.json": json.dumps(status)})
     src = _source("wiktionary_english", "wikimedia_run",
                   dump_file="pages-articles.xml.bz2")
+    pages = _ended_run_pages("20260801 20261101")
+    got = V.resolve_wikimedia(src, dt.date(2026, 11, 5), SavedPages(pages))
+    assert got["version"] == "20260801"
     with pytest.raises(V.ResolveError, match="after the cut"):
-        V.resolve_wikimedia(src, dt.date(2026, 11, 5), SavedPages(pages))
+        V.resolve_wikimedia(src, dt.date(2026, 11, 5),
+                            SavedPages(_ended_run_pages("20261101")))
 
 
 def test_the_file_export_s_sha256sums_is_held_to_the_copy_that_named_the_parts():
@@ -295,3 +310,16 @@ def test_a_scowl_release_without_an_md5_is_refused():
     with pytest.raises(V.ResolveError, match="md5"):
         V.resolve_scowl(_source("scowl", "scowl_release"), dt.date(2026, 12, 6),
                         SavedPages({V.SCOWL_FEED: feed}))
+
+
+def test_a_download_error_never_quotes_its_url():
+    class Broken:
+        def download(self, url, dest):
+            raise ValueError(f"URL can't contain control characters. {url!r}")
+    item = {"name": "list.txt", "url": "https://example.invalid/private path/list.txt",
+            "provider_checksum": "sha256:" + "0" * 64}
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        with pytest.raises(F.FetchError) as err:
+            F.fetch_one(Broken(), item, Path(tmp), label="held (a withheld file)")
+    assert "private path" not in str(err.value) and "example.invalid" not in str(err.value)

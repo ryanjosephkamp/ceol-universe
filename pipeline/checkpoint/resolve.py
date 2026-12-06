@@ -84,6 +84,7 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
         raise ResolveError(f"{source.id}: no dumpstatus entry for {dump_file!r}")
     runs = [r for r in wikimedia_runs(http.get_text(f"{WIKIMEDIA}/{wiki}/"))
             if dt.date(int(r[:4]), int(r[4:6]), int(r[6:])) <= cut]
+    export_note = ""
     for run in reversed(runs):
         status = json.loads(http.get_text(f"{WIKIMEDIA}/{wiki}/{run}/dumpstatus.json"))
         entry = status.get("jobs", {}).get(task)
@@ -96,7 +97,12 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
         if entry is None or name not in entry.get("files", {}):
             # a finished run without the file: the format has ended there
             if dump_file == "pages-articles.xml.bz2":
-                return resolve_file_export(source, run, cut, http, wiki)
+                try:
+                    return resolve_file_export(source, run, cut, http, wiki)
+                except ResolveError as e:
+                    # no export complete by the cut: an older run's dump is
+                    # the latest version on the cut date
+                    export_note = export_note or f" ({e})"
             continue
         f = entry["files"][name]
         updated = dt.date.fromisoformat(entry["updated"][:10])
@@ -107,7 +113,8 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
             [{"name": name, "url": WIKIMEDIA + f["url"], "bytes": f["size"],
               "provider_checksum": f"sha1:{f['sha1']}"}],
             archive_dir=f"wiktionary/{wiki}-{run}", input_kind="pages_articles")
-    raise ResolveError(f"{source.id}: no finished run on or before {cut}")
+    raise ResolveError(f"{source.id}: no finished run on or before {cut}"
+                       + export_note)
 
 
 def listing_dates(index_html: str) -> dict[str, dt.date]:

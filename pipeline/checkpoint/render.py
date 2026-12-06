@@ -100,7 +100,7 @@ def review(ctx, needs: dict) -> str:
              else "Checkpoint of ") + cut
     lines = [f"# {title}: review", "",
              f"- Mode: {ctx.mode}", f"- Code commit: `{pre.get('commit', '')}`",
-             f"- Folder: `{ctx.ckpt.dir}`", ""]
+             ""]
     lines += ["## Sources", ""] + listing_table(ctx) + [""]
     if screens:
         lines += ["## Wiktionary screens", ""]

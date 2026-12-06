@@ -86,6 +86,10 @@ def read_set(path: Path) -> set[str]:
         return {line.rstrip("\n") for line in f if line.strip()}
 
 
+#: written last into an extraction folder the screen made: it is whole
+COMPLETE = ".complete"
+
+
 def spaced_keys(folder: Path) -> set[str] | None:
     """An extraction's spaced English keys: its spaced set, else, for a pin
     written before the command (it has none), the keys of the same pin's
@@ -460,6 +464,8 @@ def _english_set_of(ctx, ws, pin) -> set[str]:
         if any(f.sha256 == meta.get("artifact_sha256") for f in pin.files):
             return english_keys(folder)
     out = ws.data / "cache" / f"wiktionary-{pin.version}"
+    if out.exists() and not (out / COMPLETE).exists():
+        shutil.rmtree(out)                # not known to be whole: again
     if not out.exists():
         from .steps import _archived, stage_export
         # extracted into a partial folder and renamed only when whole, so an
@@ -481,6 +487,7 @@ def _english_set_of(ctx, ws, pin) -> set[str]:
             f = next(f for f in pin.files if f.role in (None, "dump"))
             wiktionary_english.run(dump=_archived(ctx, f.archive_path),
                                    out_dir=out, pin=f.sha256, log=ctx.log)
+        (out / COMPLETE).write_text("the extraction finished\n")
         out.rename(final)
         out = final
     return english_keys(out)

@@ -57,3 +57,10 @@ def test_the_review_lists_what_needs_a_person(tmp_path):
     assert "wiktionary_maintainer.tsv" in joined
     assert "12 candidate strings" in joined
     assert "publishes nothing" in joined
+
+
+def test_the_documents_name_no_folder(tmp_path):
+    # two reproductions in two folders write the same bytes
+    ctx = _ctx(tmp_path)
+    text = "".join(p.read_text() for p in R.render_all(ctx))
+    assert str(tmp_path) not in text

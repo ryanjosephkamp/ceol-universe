@@ -518,3 +518,52 @@ def test_a_reproduction_s_release_record_states_the_committed_date():
             record = json.loads(S._git(S.REPO_ROOT, "show", f"{head}:pipeline/"
                                        f"research/release/release_{version}.json"))
             assert S.built_on(ctx, version) == record["built_on"]
+
+
+def test_sync_restores_a_listed_file_that_is_gone(tmp_path):
+    mac, drive = _roots(tmp_path, drive_mounted=True)
+    e = _file(tmp_path / "fetched", "a.txt", b"alpha\n")
+    A.add([mac, drive], [e], tmp_path / "pending", log=lambda *_: None)
+    (drive.path / e.rel).unlink()                      # lost from the drive
+    report = A.sync([mac, drive], tmp_path / "pending", log=lambda *_: None)
+    assert report["ssd"]["copied"] == ["lists/a.txt"]
+    assert (drive.path / e.rel).read_bytes() == b"alpha\n"
+
+
+def test_step_3_is_done_only_while_every_root_keeps_its_copy(tmp_path):
+    import datetime as dt
+    import json
+    from checkpoint import steps as S
+    mac, drive = _roots(tmp_path, drive_mounted=True)
+    e = _file(tmp_path / "ckpts" / "checkpoint-2027-08-01" / "raw", "a.txt",
+              b"alpha\n")
+    ck = Checkpoint(tmp_path / "ckpts", dt.date(2027, 8, 1))
+    ck.path("fetch.json").write_text(json.dumps({"files": [{
+        "source": "panel", "version": "1", "name": "a.txt", "role": None,
+        "sha256": e.sha256, "bytes": e.bytes, "archive_path": e.rel,
+        "path": str(e.src.relative_to(ck.dir))}]}))
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                    roots=[mac, drive], pending_dir=tmp_path / "pending")
+    outputs = S.step_archive(ctx)
+    assert mac.path / e.rel in outputs and drive.path / e.rel in outputs
+
+
+def test_a_resume_with_other_settings_is_refused(tmp_path, monkeypatch):
+    import datetime as dt
+    import json
+    from checkpoint import steps as S
+    monkeypatch.setattr(S, "STEPS", ((1, "s1", lambda ctx: []),))
+    ck = Checkpoint(tmp_path, dt.date(2027, 8, 1))
+    ck.dir.mkdir(parents=True)
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                    previous_history=tmp_path / "history-a.parquet")
+    head = S._git(ctx.repo, "rev-parse", "HEAD").strip()
+    ck.path("preflight.json").write_text(json.dumps(
+        {"commit": head, "settings": S.settings(ctx)}))
+    ck.marker(0, "preflight").parent.mkdir(parents=True, exist_ok=True)
+    ck.marker(0, "preflight").write_text("{}")
+    ctx.previous_history = tmp_path / "history-b.parquet"
+    if S._git(ctx.repo, "status", "--porcelain", "--untracked-files=no"):
+        pytest.skip("the checkout has uncommitted changes, which stop first")
+    with pytest.raises(S.StepError, match="previous_history"):
+        S.run_steps(ctx, (1,))

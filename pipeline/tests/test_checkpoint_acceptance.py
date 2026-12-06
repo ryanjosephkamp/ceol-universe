@@ -4,8 +4,8 @@ read from the reproductions on this machine.
 `python3 -m checkpoint reproduce` rebuilds the pin of November 14, 2026 from
 its archived inputs and writes ASSERT.json. These tests do not take that
 report's word: every sha256 the committed records name (the census, the
-space census, the evidence, the 5 layers, both releases, and the open
-subset) is read here from the records themselves, and each must be the
+space census, the evidence, the carried Google Books aggregate, the 5
+layers, both releases, and the open subset) is read here from the records themselves, and each must be the
 sha256 of a rebuilt file, hashed again now. A second reproduction
 (`--name reproduce-2`) must reproduce too and write the same bytes for every
 file both list. CI has neither, so these skip there."""
@@ -70,6 +70,8 @@ def required_hashes() -> dict[str, str]:
     put("evidence.parquet", _dig(evidence, keys))
     put("wordnet_beyond_frame.txt",
         evidence["artifacts"]["wordnet_beyond_frame_sha256"])
+    gb = _record("pipeline/research/features/features_manifest.json")["gb"]
+    put(f"carried/{gb['aggregate']}", gb["aggregate_sha256"])
     for name, _module, rec, keys in LAYERS:
         put(name, _dig(_record(rec), keys))
     for version in ("v2.1", "v1.0"):
@@ -116,8 +118,9 @@ def test_two_reproductions_write_the_same_files():
     for name in sorted(a):
         assert _inside(a[name], FIRST) and _inside(b[name], SECOND), name
         assert sha256_file(Path(a[name])) == sha256_file(Path(b[name])), name
-    # and the files no record names: the history and the change log
+    # and the files no record names: the history and the documents
     for rel in ("private/listing_history.parquet",
                 "private/listing_history_withheld.parquet",
-                "history/listing_history.parquet", "CHANGELOG.draft.md"):
+                "history/listing_history.parquet", "CHANGELOG.draft.md",
+                "REVIEW.md", "NEEDS_PERSON.json"):
         assert sha256_file(FIRST / rel) == sha256_file(SECOND / rel), rel
