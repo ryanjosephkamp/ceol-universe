@@ -105,6 +105,7 @@ class Context:
     registry: registry_mod.Registry
     repo: Path = REPO_ROOT
     previous_pin: Path | None = None
+    previous_history: Path | None = None
     private_src: Path | None = None
     eol_repo: Path | None = None
     roots: list = field(default_factory=list)
@@ -430,7 +431,22 @@ def step_pin_release(ctx: Context) -> list[Path]:
     ws.run("08-open-subset", "research.release.open_subset",
            "--out", str(open_dir))
     outputs += sorted(p for p in open_dir.rglob("*") if p.is_file())
+    outputs.append(_public_history(ctx, ws))
     return outputs
+
+
+def _public_history(ctx: Context, ws: Workspace) -> Path:
+    """The listing history's public projection: the published sources'
+    events, for the rows the public version (v1.0) ships."""
+    import pyarrow.parquet as pq
+    from .history import public_projection, write
+    full = pq.read_table(ctx.ckpt.path("private", "listing_history.parquet"))
+    shipped = pq.read_table(
+        ws.data / "release" / "ceol-universe-v1.0" / "universe.parquet",
+        columns=["word"])["word"]
+    published = {s.id for s in ctx.registry if not s.withheld}
+    return write(public_projection(full, published, shipped.combine_chunks()),
+                 ctx.ckpt.path("history", "listing_history.parquet"))
 
 
 # ---------------------------------------------------------------------------

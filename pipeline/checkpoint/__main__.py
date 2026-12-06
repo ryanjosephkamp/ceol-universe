@@ -12,7 +12,9 @@ Settings (each also an option): `CEOL_PRIVATE_REGISTRY` (the private
 registry folder: withheld.toml, archive.toml, maintainer_accounts.toml),
 `CEOL_CHECKPOINTS` (the folder that holds `checkpoint-<cut>/`; else
 `checkpoints` in archive.toml), `CEOL_PREVIOUS_PIN` (the data folder of the
-pin a checkpoint extends), `CEOL_EOL_REPO` (the OpenList checkout), and
+pin a checkpoint extends), `CEOL_PREVIOUS_HISTORY` (the previous
+checkpoint's `private/listing_history.parquet`; absent, step 7 backfills),
+`CEOL_EOL_REPO` (the OpenList checkout), and
 `CEOL_PRIVATE` (the private folder the release build reads).
 """
 
@@ -49,18 +51,22 @@ def _context(args, mode: str, cut: dt.date) -> Context:
                         "CEOL_CHECKPOINTS, or name `checkpoints` in archive.toml")
     ckpt = Checkpoint(root, cut)
     if mode == "reproduce":
-        ckpt.dir = Path(root) / REPRODUCE_NAME
+        ckpt.dir = Path(root) / (getattr(args, "name", None) or REPRODUCE_NAME)
     ckpt.dir.mkdir(parents=True, exist_ok=True)
     from ceol.ingest.common import EOL_REPO
     previous = Path(args.previous_pin).expanduser() if args.previous_pin \
         else _env_path("CEOL_PREVIOUS_PIN")
+    history = Path(args.previous_history).expanduser() \
+        if getattr(args, "previous_history", None) \
+        else _env_path("CEOL_PREVIOUS_HISTORY")
     private_src = _env_path("CEOL_PRIVATE") or registry_mod.REPO_ROOT / "private"
     http = None
     if mode == "run":
         from .fetch import Http
         http = Http()
     return Context(ckpt=ckpt, mode=mode, registry=reg,
-                   previous_pin=previous, private_src=private_src,
+                   previous_pin=previous, previous_history=history,
+                   private_src=private_src,
                    eol_repo=EOL_REPO, roots=roots,
                    pending_dir=private_dir / "pending", http=http)
 
@@ -82,6 +88,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--root", help="the folder that holds the checkpoint")
         p.add_argument("--private-registry")
         p.add_argument("--previous-pin")
+        p.add_argument("--previous-history")
+        if name != "run":
+            p.add_argument("--name", help="a reproduction's folder name "
+                           f"(default `{REPRODUCE_NAME}`)")
         p.add_argument("--from-step", type=int,
                        help="run this step and every later one again")
         p.add_argument("--to-step", type=int)
