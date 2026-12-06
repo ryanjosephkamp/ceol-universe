@@ -1,0 +1,210 @@
+"""The resolvers and the fetcher (checkpoint/resolve.py, checkpoint/fetch.py),
+against saved copies of each provider's index page; nothing is downloaded."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from checkpoint import fetch as F
+from checkpoint import resolve as V
+from checkpoint.registry import Source
+
+INDEX = Path(__file__).parent / "fixtures" / "checkpoint" / "index"
+
+
+class SavedPages:
+    """`get_text` from saved pages by URL; `download` writes given bytes."""
+
+    def __init__(self, pages: dict[str, str], files: dict[str, bytes] | None = None):
+        self.pages, self.files, self.asked = pages, files or {}, []
+
+    def get_text(self, url: str) -> str:
+        self.asked.append(url)
+        if url not in self.pages:
+            raise OSError(f"no saved page for {url}")
+        return self.pages[url]
+
+    def download(self, url: str, dest: Path) -> None:
+        dest.write_bytes(self.files[url])
+
+
+def _saved(name: str) -> str:
+    return (INDEX / name).read_text(encoding="utf-8")
+
+
+def _source(sid: str, resolve: str, **extra) -> Source:
+    return Source(id=sid, name=sid, kind="panel", family=sid, status="active",
+                  cadence="monthly", resolve=resolve, license="x", extra=extra)
+
+
+WM = "https://dumps.wikimedia.org/enwiktionary"
+FE = "https://dumps.wikimedia.org/other/mediawiki_content_current/enwiktionary"
+
+
+def _wikimedia_pages(**over) -> dict[str, str]:
+    pages = {f"{WM}/": _saved("wikimedia-enwiktionary-index.html"),
+             f"{WM}/20260801/dumpstatus.json":
+                 _saved("wikimedia-enwiktionary-20260801-dumpstatus.json"),
+             f"{WM}/20261201/dumpstatus.json":
+                 _saved("wikimedia-enwiktionary-20261201-dumpstatus.json"),
+             f"{FE}/": _saved("file-export-enwiktionary-index.html"),
+             f"{FE}/2026-11-01/xml/bzip2/":
+                 _saved("file-export-enwiktionary-2026-11-01-bzip2.html"),
+             f"{FE}/2026-11-01/xml/bzip2/SHA256SUMS":
+                 _saved("file-export-enwiktionary-2026-11-01-SHA256SUMS")}
+    pages.update(over)
+    return pages
+
+
+def test_wikimedia_picks_the_newest_finished_run_on_or_before_the_cut():
+    http = SavedPages(_wikimedia_pages())
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 12, 6), http)
+    assert got["version"] == "20261201"
+    (f,) = got["files"]
+    assert f["name"] == "enwiktionary-20261201-pages-articles.xml.bz2"
+    assert f["provider_checksum"].startswith("sha1:")
+    assert got["archive_dir"] == "wiktionary/enwiktionary-20261201"
+
+
+def test_wikimedia_skips_a_run_whose_dump_is_not_done():
+    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
+    status["jobs"]["pagetitlesdump"]["status"] = "in-progress"
+    pages = _wikimedia_pages(**{f"{WM}/20261201/dumpstatus.json": json.dumps(status),
+                                f"{WM}/20261101/dumpstatus.json":
+                                    _saved("wikimedia-enwiktionary-20260801-"
+                                           "dumpstatus.json").replace(
+                                        "20260801", "20261101")})
+    src = _source("wiktionary_titles", "wikimedia_run",
+                  dump_file="all-titles-in-ns0.gz")
+    got = V.resolve_wikimedia(src, dt.date(2026, 12, 6), SavedPages(pages))
+    assert got["version"] == "20261101"
+
+
+def test_wikimedia_does_not_look_past_the_cut():
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 8, 31),
+                              SavedPages(_wikimedia_pages()))
+    assert got["version"] == "20260801"
+
+
+def test_a_run_without_pages_articles_falls_back_to_the_file_export():
+    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
+    del status["jobs"]["articlesdumprecombine"]
+    pages = _wikimedia_pages(**{f"{WM}/20261101/dumpstatus.json": json.dumps(status)})
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
+    assert got["version"] == "2026-11-01"
+    assert got["input_kind"] == "file_export"
+    roles = [f["role"] for f in got["files"]]
+    assert roles == ["sha256sums", "part"]
+    assert got["files"][1]["provider_checksum"] == (
+        "sha256:b772b0695b84eabb0887d0b116ab3cfd8bd2080704ff80055b81f34e90e6addc")
+
+
+def test_a_file_export_without_its_sha256sums_is_not_complete():
+    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
+    del status["jobs"]["articlesdumprecombine"]
+    listing = _saved("file-export-enwiktionary-2026-11-01-bzip2.html").replace(
+        'href="SHA256SUMS"', 'href="README"')
+    pages = _wikimedia_pages(**{f"{WM}/20261101/dumpstatus.json": json.dumps(status),
+                                f"{FE}/2026-11-01/xml/bzip2/": listing})
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    with pytest.raises(V.ResolveError, match="SHA256SUMS"):
+        V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
+
+
+def test_libreoffice_reads_the_newest_commit_and_each_file_s_blob_id():
+    commits = _saved("github-libreoffice-dictionaries-commits.json")
+    sha = json.loads(commits)[0]["sha"]
+    pages = {f"{V.GITHUB_API}/commits?sha=master&until=2026-08-01T23:59:59Z"
+             "&per_page=1": commits}
+    for ext in (".dic", ".aff"):
+        pages[f"{V.GITHUB_API}/contents/en/en_US{ext}?ref={sha}"] = json.dumps(
+            {"size": 10, "sha": "1" * 40})
+    got = V.resolve_libreoffice(_source("hunspell_en_US", "libreoffice_commit",
+                                        locale="en_US"),
+                                dt.date(2026, 8, 1), SavedPages(pages))
+    assert got["version"] == sha == "f2ff99058268502bdcf4cad25c1ca2935ad8aa7d"
+    assert got["release_date"] == "2026-07-27"
+    assert [f["name"] for f in got["files"]] == ["en_US.dic", "en_US.aff"]
+    assert all(f["provider_checksum"] == "gitblob:" + "1" * 40 for f in got["files"])
+    assert got["files"][0]["url"].endswith(f"/{sha}/en/en_US.dic")
+
+
+def test_scowl_reads_the_feed_and_its_md5():
+    feed = _saved("sourceforge-wordlist-scowl.rss")
+    got = V.resolve_scowl(_source("scowl", "scowl_release"), dt.date(2026, 12, 6),
+                          SavedPages({V.SCOWL_FEED: feed}))
+    assert got["version"] == "2020.12.07"
+    (f,) = got["files"]
+    assert f["name"] == "scowl-2020.12.07.tar.gz"
+    assert f["provider_checksum"] == "md5:dda7a18d86bc1d65856abf4656389429"
+
+
+def test_pypi_picks_the_newest_wheel_uploaded_on_or_before_the_cut():
+    data = _saved("pypi-wordfreq.json")
+    http = SavedPages({f"{V.PYPI}/wordfreq/json": data})
+    src = _source("wordfreq", "pypi", package="wordfreq")
+    got = V.resolve_pypi(src, dt.date(2026, 12, 6), http)
+    assert got["version"] == "3.1.1"
+    assert got["files"][0]["provider_checksum"] == (
+        "sha256:4b1c6ecffc6198be3396d5cf871c4423ca71c907c231348d352dd54d62b97473")
+    older = V.resolve_pypi(src, dt.date(2023, 1, 1), http)
+    assert older["version"] == "3.0.3"
+
+
+def test_frozen_pinned_and_manual_sources_are_not_fetched():
+    for rule in ("frozen", "pinned", "manual"):
+        got = V.resolve_source(_source("example", rule), dt.date(2026, 12, 6),
+                               SavedPages({}))
+        assert got["unchanged"] is True and got["files"] == []
+
+
+# ---------------------------------------------------------------------------
+# The fetcher
+# ---------------------------------------------------------------------------
+
+def test_a_fetch_whose_bytes_match_the_provider_s_checksum_is_kept(tmp_path):
+    body = b"alpha\nbravo\n"
+    item = {"name": "list.txt", "url": "https://example.invalid/list.txt",
+            "bytes": len(body),
+            "provider_checksum": "sha256:" + hashlib.sha256(body).hexdigest()}
+    got = F.fetch_one(SavedPages({}, {item["url"]: body}), item, tmp_path)
+    assert got == {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+
+
+@pytest.mark.parametrize("checksum", ["sha256:" + "0" * 64, "md5:" + "0" * 32,
+                                      "sha1:" + "0" * 40, "gitblob:" + "0" * 40])
+def test_a_fetch_with_a_wrong_checksum_is_refused_and_deleted(tmp_path, checksum):
+    body = b"alpha\n"
+    item = {"name": "list.txt", "url": "https://example.invalid/list.txt",
+            "provider_checksum": checksum}
+    with pytest.raises(F.FetchError, match="refused"):
+        F.fetch_one(SavedPages({}, {item["url"]: body}), item, tmp_path)
+    assert not (tmp_path / "list.txt").exists()
+
+
+def test_a_fetch_of_the_wrong_size_is_refused(tmp_path):
+    body = b"alpha\n"
+    item = {"name": "list.txt", "url": "https://example.invalid/list.txt",
+            "bytes": 99}
+    with pytest.raises(F.FetchError, match="bytes"):
+        F.fetch_one(SavedPages({}, {item["url"]: body}), item, tmp_path)
+    assert not (tmp_path / "list.txt").exists()
+
+
+def test_the_git_blob_id_is_git_s(tmp_path):
+    path = tmp_path / "f"
+    path.write_bytes(b"hello\n")
+    # `git hash-object` of "hello\n"
+    assert F.checksum_of(path, "gitblob") == "ce013625030ba8dba906f756967f9e9ca394464a"

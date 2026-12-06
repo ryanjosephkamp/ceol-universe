@@ -219,9 +219,10 @@ def extract(paths: list[Path], log=print) -> Extraction:
 
 
 def write(ex: Extraction, out_dir: Path, *, artifact_sha256: str, url: str,
-          input_meta: dict | None = None) -> dict:
+          input_meta: dict | None = None, screens: dict | None = None) -> dict:
     """The census sets and meta (byte-identical in form to the C4 ingest's),
-    and the spaced set and the pages file beside them."""
+    and the spaced set and the pages file beside them. `screens` records the
+    checkpoint's Wiktionary screens in the meta, where they were applied."""
     out_dir = Path(out_dir)
     single = ex.english_single
     census = SourceCensus("wiktionary_english")
@@ -233,6 +234,8 @@ def write(ex: Extraction, out_dir: Path, *, artifact_sha256: str, url: str,
             "english_nouns_all": len(ex.nouns_single)}
     if input_meta:
         meta["input"] = input_meta
+    if screens:
+        meta["screens"] = screens
     meta = write_derived("wiktionary_english", census.words, meta=meta,
                          out_dir=out_dir)
     for name, words in (("wiktionary_english_all.txt", single),

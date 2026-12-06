@@ -16,9 +16,16 @@
 | 11 stop | what needs a person; nothing is published |
 
 Two modes share them. `run --cut DATE` takes a new checkpoint. `reproduce`
-runs steps 4 to 9 on the pinned versions' archived files and the previous
-pin's frozen layers, and step 9 then holds every derived set, layer, and
-release file to the sha256 its record names (the acceptance test).
+runs steps 4 to 10 on the pinned versions' archived files and the previous
+pin's frozen layers (step 5 applies no screen there: the pin precedes the
+rules), and step 9 then holds every derived set, layer, and release file to
+the sha256 its record names (the acceptance test).
+
+The rows are the previous pin's in both modes: the re-pin reads the
+archival universe and the OpenList at its pinned revision, so a new cut
+measures new evidence for the same rows. A string a source lists that no
+row holds is counted as a candidate (`measure.json`) for a person; admitting
+rows is a new universe version, not a checkpoint.
 """
 
 from __future__ import annotations
@@ -57,13 +64,20 @@ CENSUS = ("web2", "web2a", "wordfreq", "scowl", "hunspell_en_US",
           "hunspell_en_GB", "hunspell_en_CA", "hunspell_en_AU",
           "wiktionary_titles", "wordnet")
 
-#: the derived files step 4 writes under data/cache/derived/
-DERIVED_FILES = tuple(
+#: the census files step 4 writes under data/cache/derived/
+CENSUS_FILES = tuple(
     [f"{s}{suffix}" for s in CENSUS for suffix in (".txt", "_plain.txt",
                                                    ".meta.json")]
-    + ["scowl_tiers_ceol.tsv", "wiktionary_english.txt",
-       "wiktionary_english.meta.json", "wiktionary_english_all.txt",
-       "wiktionary_english_nouns.txt"])
+    + ["scowl_tiers_ceol.tsv"])
+#: the extraction's files: step 4 writes them under data/cache/wiktionary/,
+#: and step 5 writes the screened copies step 6 reads under derived/
+WIKTIONARY_FILES = ("wiktionary_english.txt", "wiktionary_english.meta.json",
+                    "wiktionary_english_all.txt", "wiktionary_english_nouns.txt",
+                    "wiktionary_english_spaced.txt",
+                    "wiktionary_english_pages.tsv")
+#: the derived files a reproduction holds to the previous pin's (the
+#: spaced set and the pages file are new with the checkpoint command)
+DERIVED_FILES = CENSUS_FILES + WIKTIONARY_FILES[:4]
 SPACE_CENSUS_FILES = ("space_census/wiktionary_spaced.jsonl",
                       "space_census/wiktionary_spaced_rejects.json",
                       "space_census/wordnet_spaced.jsonl")
@@ -106,6 +120,7 @@ class Context:
     repo: Path = REPO_ROOT
     previous_pin: Path | None = None
     previous_history: Path | None = None
+    private_registry: Path | None = None
     private_src: Path | None = None
     eol_repo: Path | None = None
     roots: list = field(default_factory=list)
@@ -150,6 +165,12 @@ def step_preflight(ctx: Context) -> list[Path]:
     if not ctx.registry.private_loaded:
         raise StepError("the private registry overlay (withheld.toml) is "
                         "absent: set CEOL_PRIVATE_REGISTRY")
+    # the release's NOTICES are rebuilt from saved license texts (step 8)
+    from research.release import notices
+    _name, paths, _sha = notices.EN_GB_README
+    if not any(Path(p).exists() for p in paths):
+        raise StepError("the saved license texts are not here: set "
+                        "CEOL_EVIDENCE_DIR (step 8 rebuilds NOTICES from them)")
     roots = {}
     for root in ctx.roots:
         if root.required and not root.mounted:
@@ -298,7 +319,14 @@ def step_derive(ctx: Context) -> list[Path]:
         expect = files[sid].get("derived_sha256") or EOL_DERIVED_PINS[sid][0]
         lists[sid] = {"raw": src["path"], "out": str(lists_dir / f"{sid}.txt"),
                       "derived_sha256": expect if ctx.mode == "reproduce" else None}
-    wk = next(iter(files["wiktionary_english"]["files"].values()))
+    wk_files = files["wiktionary_english"]["files"]
+    if "sha256sums" in wk_files:
+        # a File Export: its parts lie beside its SHA256SUMS
+        wk = wk_files["sha256sums"]
+        wk_input = {"sha256sums": wk["path"]}
+    else:
+        wk = next(iter(wk_files.values()))
+        wk_input = {"dump": wk["path"], "pin": wk["sha256"]}
     plan = {
         "retrieved": {sid: files[sid]["retrieved"] for sid in CENSUS
                       if sid in files} | {
@@ -308,16 +336,23 @@ def step_derive(ctx: Context) -> list[Path]:
         "lists": lists,
         "census": list(CENSUS),
         "scowl_tiers": True,
-        "wiktionary": {"dump": wk["path"], "pin": wk["sha256"],
-                       "out": str(derived),
+        "wiktionary": {**wk_input,
+                       "out": str(ws.data / "cache" / "wiktionary"),
                        **({"url": files["wiktionary_english"]["url"]}
                           if ctx.mode == "run" else {})},
     }
     plan_path = ctx.ckpt.path("derive_plan.json")
     write_json(plan_path, plan)
-    # the space census (the archived C-015 scripts) runs beside the census:
-    # each streams its own copy of the dump, which it deletes when done
-    space = _start_space_census(ctx, ws, Path(wk["path"]), wk["sha256"])
+    # the space census (the archived C-015 scripts) runs beside the census
+    # in a reproduction: each streams its own copy of the dump, which it
+    # deletes when done. A new cut keeps the previous pin's rows, so it
+    # carries the previous pin's space census instead.
+    if ctx.mode == "reproduce":
+        space = _start_space_census(ctx, ws, Path(wk["path"]), wk["sha256"])
+    else:
+        space = []
+        for rel in SPACE_CENSUS_FILES:
+            place(Path(ctx.previous_pin) / "cache" / rel, ws.data / "cache" / rel)
     result = ctx.ckpt.path("derive.json")
     try:
         ws.run("04-derive", "checkpoint.derive", "--plan", str(plan_path),
@@ -326,10 +361,10 @@ def step_derive(ctx: Context) -> list[Path]:
         failures = _wait_space_census(space)
     if failures:
         raise StepError("the space census failed: " + "; ".join(failures))
-    outputs = [derived / name for name in DERIVED_FILES]
+    outputs = [derived / name for name in CENSUS_FILES]
+    outputs += [ws.data / "cache" / "wiktionary" / n for n in WIKTIONARY_FILES]
     outputs += [ws.data / "cache" / rel for rel in SPACE_CENSUS_FILES]
-    outputs += [derived / "wiktionary_english_spaced.txt",
-                derived / "wiktionary_english_pages.tsv", result]
+    outputs += [result]
     outputs += [lists_dir / f"{sid}.txt" for sid in OWN_LISTS]
     missing = [str(p) for p in outputs if not p.exists()]
     if missing:
@@ -388,10 +423,39 @@ def step_measure(ctx: Context) -> list[Path]:
     ws.run("06-evidence", "research.evidence.build_evidence")
     out = ws.data / "evidence.parquet"
     rows = ctx.ckpt.path("measure.json")
-    write_json(rows, {"carried": carried,
-                      "universe_sha256": sha256_file(ws.data / "universe.parquet"),
-                      "evidence_sha256": sha256_file(out)})
+    record = {"carried": carried,
+              "universe_sha256": sha256_file(ws.data / "universe.parquet"),
+              "evidence_sha256": sha256_file(out)}
+    if ctx.mode == "run":
+        record["candidates"] = len(candidates(ctx, ws))
+    write_json(rows, record)
     return [out, rows]
+
+
+def published_strings(ctx: Context, derived: Path) -> set[str]:
+    """Every string a published census source's derived sets list."""
+    from .screens import english_keys, read_set
+    out: set[str] = set()
+    for sid in CENSUS:
+        if ctx.registry[sid].withheld:
+            continue
+        out |= read_set(derived / f"{sid}.txt")
+        out |= read_set(derived / f"{sid}_plain.txt")
+    return out | english_keys(derived)
+
+
+def candidates(ctx: Context, ws: Workspace) -> set[str]:
+    """The strings a published source lists now, that it did not list at
+    the previous pin, and that no row holds."""
+    import pyarrow.parquet as pq
+    now = published_strings(ctx, ws.data / "cache" / "derived")
+    before = published_strings(ctx, Path(ctx.previous_pin) / "cache" / "derived")
+    rows = set()
+    for name in ("universe.parquet", "universe_v2.parquet"):
+        path = Path(ctx.previous_pin) / name
+        if path.exists():
+            rows |= set(pq.read_table(path, columns=["word"])["word"].to_pylist())
+    return now - before - rows
 
 
 # ---------------------------------------------------------------------------
@@ -588,7 +652,7 @@ STEPS = (
     (11, "stop", step_stop),
 )
 #: the steps a reproduction runs
-REPRODUCE = (0, 4, 6, 7, 8, 9, 10)
+REPRODUCE = (0, 4, 5, 6, 7, 8, 9, 10)
 
 
 def run_steps(ctx: Context, numbers: tuple[int, ...],

@@ -1,7 +1,7 @@
 """The checkpoint command's entry point.
 
     python3 -m checkpoint run --cut 2027-08-01      a new checkpoint (steps 0 to 11)
-    python3 -m checkpoint reproduce                 steps 4 to 9 on the pinned
+    python3 -m checkpoint reproduce                 steps 4 to 10 on the pinned
                                                     versions' archived files
     python3 -m checkpoint archive-sync              copy what an archive root lacks
     python3 -m checkpoint archive-registry          archive the registry's pinned
@@ -66,7 +66,7 @@ def _context(args, mode: str, cut: dt.date) -> Context:
         http = Http()
     return Context(ckpt=ckpt, mode=mode, registry=reg,
                    previous_pin=previous, previous_history=history,
-                   private_src=private_src,
+                   private_registry=private_dir, private_src=private_src,
                    eol_repo=EOL_REPO, roots=roots,
                    pending_dir=private_dir / "pending", http=http)
 

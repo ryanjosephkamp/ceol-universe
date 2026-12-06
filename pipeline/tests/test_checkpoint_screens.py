@@ -1,0 +1,203 @@
+"""The Wiktionary screens (checkpoint/screens.py): the maturity rule on two
+synthetic dumps, the maintainer rule on synthetic revision histories (both
+ways a page can be the maintainer's), and the migration check's measure.
+Every account name here is made up."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+
+import pytest
+
+from checkpoint import screens as S
+
+ACCOUNT = "Example maintainer"
+OTHER = "Someone else"
+
+
+# ---------------------------------------------------------------------------
+# The maturity rule
+# ---------------------------------------------------------------------------
+
+def test_six_months_is_counted_in_calendar_months():
+    assert S.months_later(dt.date(2026, 8, 1), 6) == dt.date(2027, 2, 1)
+    assert S.months_later(dt.date(2026, 8, 31), 6) == dt.date(2027, 2, 28)
+    assert S.dump_date("20260801") == S.dump_date("2026-08-01") == dt.date(2026, 8, 1)
+    with pytest.raises(S.ScreenError):
+        S.dump_date("3.0")
+
+
+def test_the_earlier_dump_is_the_newest_one_six_months_older():
+    pins = [("20260201", "feb"), ("20260801", "aug"), ("20261101", "nov")]
+    assert S.mature_dump(pins, dt.date(2027, 2, 1)) == ("20260801", "aug")
+    assert S.mature_dump(pins, dt.date(2027, 1, 31)) == ("20260201", "feb")
+    assert S.mature_dump(pins, dt.date(2026, 7, 1)) is None
+
+
+def test_the_maturity_rule_on_two_dumps():
+    earlier = {"apple", "river", "stone"}           # the dump six months before
+    now = {"apple", "river", "tablet", "lantern"}    # this checkpoint's dump
+    open_now = {"apple", "stone"}                     # listings open before
+    admitted, pending = S.maturity(now, open_now, earlier)
+    # an open listing still listed is kept; a new one in both dumps opens;
+    # a new one only in this dump waits
+    assert admitted == {"apple", "river"}
+    assert pending == {"tablet", "lantern"}
+    # an open listing is never closed by the rule: `stone` is absent from this
+    # dump, so the history closes it, not the screen
+    assert "stone" not in admitted | pending
+
+
+def test_without_a_dump_six_months_older_every_new_entry_waits():
+    admitted, pending = S.maturity({"apple", "tablet"}, {"apple"}, None)
+    assert admitted == {"apple"} and pending == {"tablet"}
+
+
+def test_a_pending_entry_opens_at_the_next_checkpoint_that_finds_it_mature():
+    # checkpoint 1: `tablet` is new and pending
+    a1, p1 = S.maturity({"apple", "tablet"}, {"apple"}, {"apple"})
+    assert p1 == {"tablet"}
+    # checkpoint 2: the dump six months older now lists it, so it opens
+    a2, p2 = S.maturity({"apple", "tablet"}, a1, {"apple", "tablet"})
+    assert "tablet" in a2 and p2 == set()
+
+
+# ---------------------------------------------------------------------------
+# The maintainer rule
+# ---------------------------------------------------------------------------
+
+def rev(revid: int, user: str, content: str) -> dict:
+    return {"revid": revid, "timestamp": f"2026-0{revid % 9 + 1}-01T00:00:00Z",
+            "user": user, "content": content}
+
+
+def test_a_page_the_maintainer_created_is_his():
+    revs = [rev(1, ACCOUNT, "==English==\n===Noun===\nx"),
+            rev(2, OTHER, "==English==\n===Noun===\nxy")]
+    hit = S.maintainer_edit(revs, {S.account_name(ACCOUNT)})
+    assert hit == {"how": "created", "rev_id": 1,
+                   "rev_timestamp": revs[0]["timestamp"]}
+
+
+def test_a_page_whose_english_section_the_maintainer_added_is_his():
+    revs = [rev(1, OTHER, "==French==\n===Noun===\nx"),
+            rev(2, OTHER, "==French==\n===Noun===\nxy"),
+            rev(3, ACCOUNT, "==English==\n===Noun===\ny\n==French==\nx"),
+            rev(4, OTHER, "==English==\n===Noun===\ny.\n==French==\nx")]
+    hit = S.maintainer_edit(revs, {S.account_name(ACCOUNT)})
+    assert hit["how"] == "added_english" and hit["rev_id"] == 3
+
+
+def test_a_page_the_maintainer_only_edited_is_not_his():
+    revs = [rev(1, OTHER, "==English==\n===Noun===\nx"),
+            rev(2, ACCOUNT, "==English==\n===Noun===\nx, fixed")]
+    assert S.maintainer_edit(revs, {S.account_name(ACCOUNT)}) is None
+
+
+def test_the_english_section_as_the_dump_has_it_decides():
+    # his section was removed, and another account added the one the page has
+    revs = [rev(1, OTHER, "==French==\nx"),
+            rev(2, ACCOUNT, "==English==\ny\n==French==\nx"),
+            rev(3, OTHER, "==French==\nx"),
+            rev(4, OTHER, "==English==\nz\n==French==\nx"),
+            rev(5, ACCOUNT, "==French==\nx")]
+    assert S.maintainer_edit(revs, {S.account_name(ACCOUNT)}, up_to=4) is None
+    # up to revision 2, the page's English section is his
+    hit = S.maintainer_edit(revs, {S.account_name(ACCOUNT)}, up_to=2)
+    assert hit["rev_id"] == 2
+
+
+def test_account_names_compare_as_the_wiki_stores_them():
+    assert S.account_name("example_maintainer") == "Example maintainer"
+    revs = [rev(1, "Example maintainer", "==English==\nx")]
+    assert S.maintainer_edit(revs, {S.account_name("example_maintainer")})
+
+
+class FakeApi:
+    """The MediaWiki API's answers for two pages, by request."""
+
+    def __init__(self, contribs: list[int], histories: dict[int, list[dict]]):
+        self.contribs, self.histories, self.asked = contribs, histories, []
+
+    def get_text(self, url: str) -> str:
+        from urllib.parse import parse_qs, urlparse
+        self.asked.append(url)
+        q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        if q.get("list") == "usercontribs":
+            return json.dumps({"query": {"usercontribs": [
+                {"pageid": p} for p in self.contribs]}})
+        pid = int(q["pageids"])
+        revs = [{"revid": r["revid"], "timestamp": r["timestamp"],
+                 "user": r["user"],
+                 "slots": {"main": {"content": r["content"]}}}
+                for r in self.histories[pid] if r["revid"] <= int(q["rvendid"])]
+        return json.dumps({"query": {"pages": [{"pageid": pid,
+                                                "revisions": revs}]}})
+
+
+def test_the_maintainer_s_pages_from_his_contributions_and_the_tracker():
+    pages = [S.Page("apple", "apple", 1, 0, 2, "t"),
+             S.Page("river", "river", 2, 0, 4, "t"),
+             S.Page("stone", "stone", 3, 0, 5, "t"),
+             S.Page("lantern", "lantern", 4, 0, 6, "t")]
+    api = FakeApi(contribs=[1, 2, 99], histories={
+        1: [rev(1, ACCOUNT, "==English==\nx"), rev(2, OTHER, "==English==\nxy")],
+        2: [rev(3, OTHER, "==English==\nx"), rev(4, ACCOUNT, "==English==\nx.")],
+    })
+    found = S.maintainer_pages(pages, {S.account_name(ACCOUNT)}, {"lantern"}, api)
+    assert found == {1: {"how": "created", "rev_id": 1,
+                         "rev_timestamp": rev(1, "", "")["timestamp"]},
+                     4: {"how": "tracker", "rev_id": 6, "rev_timestamp": "t"}}
+    # a page outside the dump's English pages is never fetched
+    assert not any("pageids=99" in u for u in api.asked)
+
+
+def test_the_maintainer_file_is_read_without_printing_a_name(tmp_path, capsys):
+    (tmp_path / "maintainer_accounts.toml").write_text(
+        'rule = "exclude"\n[[account]]\nwiki = "en.wiktionary.org"\n'
+        f'username = "{ACCOUNT}"\n')
+    (tmp_path / "maintainer_tracker.tsv").write_text("# title\nlantern\n")
+    rule, accounts, tracker = S.load_maintainer(tmp_path)
+    assert rule == "exclude" and accounts == {ACCOUNT} and tracker == {"lantern"}
+    assert ACCOUNT not in capsys.readouterr().out
+    (tmp_path / "maintainer_accounts.toml").write_text('rule = "count"\n')
+    with pytest.raises(S.ScreenError):
+        S.load_maintainer(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# The screened sets, and the migration check
+# ---------------------------------------------------------------------------
+
+def test_the_screened_sets_drop_only_the_screened_keys(tmp_path):
+    from test_checkpoint_extraction import PAGES, dump
+    from ceol.ingest import wiktionary_english as W
+    src, out = tmp_path / "src", tmp_path / "out"
+    src.mkdir(), out.mkdir()
+    W.run(dump=dump(tmp_path / "d.xml.bz2", PAGES), out_dir=src,
+          url="https://example.invalid/d", log=lambda *_: None)
+    keep = S.english_keys(src) - {"tablet"}
+    S.write_screened(src, out, keep, {"maturity": {"pending": 1}})
+    assert S.english_keys(out) == {"apple", "river", "ice cream"}
+    assert S.read_set(out / "wiktionary_english_nouns.txt") == {"apple"}
+    assert {p.key for p in S.read_pages(out / "wiktionary_english_pages.tsv")} == \
+        {"apple", "river", "ice cream"}
+    meta = json.loads((out / "wiktionary_english.meta.json").read_text())
+    assert meta["screens"] == {"maturity": {"pending": 1}}
+    assert meta["english_entries_all"] == 2
+    # nothing dropped: the files are the extraction's own
+    same = tmp_path / "same"
+    same.mkdir()
+    S.write_screened(src, same, S.english_keys(src), {})
+    for name in ("wiktionary_english_all.txt", "wiktionary_english.txt",
+                 "wiktionary_english_pages.tsv", "wiktionary_english.meta.json"):
+        assert (same / name).read_bytes() == (src / name).read_bytes(), name
+
+
+def test_the_migration_check_s_tolerance():
+    a = {f"w{i}" for i in range(20000)}
+    assert S.migration_difference(a, a)["within_tolerance"]
+    assert S.migration_difference(a, a - {"w1"})["within_tolerance"]
+    assert not S.migration_difference(a, a - {"w1", "w2", "w3"})["within_tolerance"]
