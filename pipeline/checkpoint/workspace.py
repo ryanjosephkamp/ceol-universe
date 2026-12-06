@@ -82,6 +82,7 @@ class Workspace:
         self.data = self.root / "data"
         self.private = self.root / "private"
         self.inputs = self.root / "inputs"
+        self.site = self.inputs / "site-packages"
         self.logs = self.root / "logs"
 
     def extract(self, repo: Path, commit: str) -> None:
@@ -114,7 +115,10 @@ class Workspace:
     def env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         env = {k: os.environ[k] for k in PASSTHROUGH if k in os.environ}
         env.update({
-            "PYTHONPATH": str(self.pipeline),
+            # the archived wheels unpacked here come before any installed copy
+            "PYTHONPATH": os.pathsep.join(
+                [str(self.pipeline)] + ([str(self.site)] if self.site.exists()
+                                        else [])),
             "PYTHONHASHSEED": "0",
             "PYTHONDONTWRITEBYTECODE": "1",
             "CEOL_DATA": str(self.data),
@@ -131,6 +135,27 @@ class Workspace:
         if extra:
             env.update(extra)
         return env
+
+    def unpack_wheel(self, wheel: Path, sha256: str) -> Path:
+        """A pure-Python wheel, held to its sha256, unpacked into the
+        workspace's own site-packages, which every run reads before the
+        installed packages. Unpacked once per sha256."""
+        import zipfile
+        stamp = self.site / f".{Path(wheel).name}.sha256"
+        if stamp.exists() and stamp.read_text().strip() == sha256:
+            return self.site
+        from .layout import sha256_file
+        if sha256_file(wheel) != sha256:
+            raise WorkspaceError(f"{wheel}: its sha256 is not the pinned one")
+        self.site.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(wheel) as z:
+            for name in z.namelist():
+                parts = Path(name).parts
+                if Path(name).is_absolute() or ".." in parts:
+                    raise WorkspaceError(f"{wheel}: unsafe member {name!r}")
+            z.extractall(self.site)
+        stamp.write_text(sha256 + "\n")
+        return self.site
 
     def run(self, name: str, module: str, *args: str,
             extra_env: dict[str, str] | None = None) -> None:

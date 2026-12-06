@@ -246,7 +246,9 @@ def pinned_files(ctx: Context) -> dict[str, dict]:
             entry = out.setdefault(item["source"], {
                 "version": item["version"], "retrieved": item["retrieved"],
                 "url": item.get("url"), "files": {}})
-            entry["files"][item.get("role") or item["name"]] = {
+            role = item.get("role")
+            key = item["name"] if role in (None, "part") else role
+            entry["files"][key] = {
                 "path": str(ctx.ckpt.dir / item["path"])
                 if not item.get("archived_already")
                 else str(_archived(ctx, item["archive_path"])),
@@ -307,6 +309,9 @@ def step_derive(ctx: Context) -> list[Path]:
         main = src["dic"] if "dic" in src else next(iter(src.values()))
         url = PINS[sid][0] if ctx.mode == "reproduce" else files[sid]["url"]
         pins_override[sid] = (url, main["sha256"], None)
+    # wordfreq: the archived wheel, ahead of any installed copy
+    wf = next(iter(files["wordfreq"]["files"].values()))
+    ws.unpack_wheel(Path(wf["path"]), wf["sha256"])
     # nltk's WordNet, from the archived zip, for the ingest and the space census
     wn = next(iter(files["wordnet"]["files"].values()))
     for home in (ws.inputs / "nltk_data", ws.inputs / "home" / "nltk_data"):
@@ -632,6 +637,12 @@ def step_assert(ctx: Context) -> list[Path]:
         result["reproduced"] = not bad
         result["summary"] = {s: sum(c["status"] == s for c in checks)
                              for s in sorted({c["status"] for c in checks})}
+    else:
+        result["checks"] = []
+        result["note"] = (
+            "the release build's own assertions ran in step 8 and refuse on "
+            "a failure; this command does not yet run the consumer checks, "
+            "the figure check, or a second run of steps 4 to 8 on a new cut")
     out = ctx.ckpt.path("ASSERT.json")
     write_json(out, result)
     if ctx.mode == "reproduce" and not result["reproduced"]:

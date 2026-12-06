@@ -190,3 +190,26 @@ def test_a_new_cut_whose_sets_changed_size_stops_for_a_person(tmp_path):
     (tmp_path / "wiktionary_english_all.txt").write_text("apple\nriver\n")
     with pytest.raises(S.NeedsPerson, match="wiktionary_english 831,973 to 2"):
         S._check_set_sizes(tmp_path)
+
+
+def test_an_archived_wheel_is_unpacked_ahead_of_the_installed_packages(tmp_path):
+    import hashlib
+    import zipfile
+    from checkpoint.workspace import Workspace, WorkspaceError
+    wheel = tmp_path / "example-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as z:
+        z.writestr("example/__init__.py", "VERSION = '1.0'\n")
+        z.writestr("example-1.0.dist-info/METADATA", "Name: example\nVersion: 1.0\n")
+    sha = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    ws = Workspace(tmp_path / "ckpt")
+    with pytest.raises(WorkspaceError, match="pinned"):
+        ws.unpack_wheel(wheel, "0" * 64)
+    site = ws.unpack_wheel(wheel, sha)
+    assert (site / "example" / "__init__.py").exists()
+    path = ws.env()["PYTHONPATH"].split(":")
+    assert path == [str(ws.pipeline), str(site)]
+    bad = tmp_path / "bad-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(bad, "w") as z:
+        z.writestr("../escape.py", "x = 1\n")
+    with pytest.raises(WorkspaceError, match="unsafe"):
+        ws.unpack_wheel(bad, hashlib.sha256(bad.read_bytes()).hexdigest())
