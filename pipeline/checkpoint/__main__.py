@@ -113,8 +113,11 @@ def main(argv: list[str] | None = None) -> int:
                 reg = registry_mod.load(private_dir=private_dir)
                 report = archive_registry(reg, roots, private_dir / "pending",
                                           Http())
+            # counts only: an archive path never goes to a terminal or a log
             for root, item in report.items():
-                print(f"{root}: {item}")
+                shown = {k: len(v) if isinstance(v, list) else v
+                         for k, v in item.items()}
+                print(f"{root}: {shown}")
             return 0
         if args.command == "status":
             mode = "reproduce" if args.cut is None else "run"

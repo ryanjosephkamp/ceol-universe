@@ -174,3 +174,12 @@ def test_the_published_pins_match_the_census_code_s_pins():
             continue
         files = reg[sid].pin.files
         assert sha in {f.sha256 for f in files}, sid
+
+
+def test_a_reproduction_reads_the_pin_of_its_day():
+    two = _minimal()
+    two["source"][0]["pin"].append({"version": "2", "retrieved": R.dt.date(2027, 2, 1)})
+    src = R.parse(two)["example"]
+    assert src.pin.version == "2"
+    assert src.pin_on(R.dt.date(2026, 11, 14)).version == "1"
+    assert src.pin_on(R.dt.date(2025, 1, 1)) is None

@@ -82,8 +82,11 @@ def checksum_of(path: Path, algorithm: str) -> str:
 
 
 def verify(path: Path, provider_checksum: str | None) -> None:
+    """The file's bytes against the provider's checksum. A file with no
+    checksum to hold it to is refused."""
     if not provider_checksum:
-        return
+        raise FetchError(f"{path.name}: the provider states no checksum for "
+                         "it; refused")
     algorithm, _, expected = provider_checksum.partition(":")
     got = checksum_of(path, algorithm)
     if got != expected:
@@ -94,6 +97,9 @@ def verify(path: Path, provider_checksum: str | None) -> None:
 def fetch_one(http, item: dict, folder: Path) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     dest = folder / item["name"]
+    if not item.get("provider_checksum"):
+        raise FetchError(f"{item['name']}: the provider states no checksum "
+                         "for it; refused")
     if dest.exists():
         dest.unlink()
     http.download(item["url"], dest)

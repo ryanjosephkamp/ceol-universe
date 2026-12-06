@@ -40,6 +40,13 @@ class ArchiveError(RuntimeError):
     pass
 
 
+def _mount_point(path: Path) -> Path:
+    path = Path(path).resolve()
+    while not os.path.ismount(path) and path != path.parent:
+        path = path.parent
+    return path
+
+
 @dataclass(frozen=True)
 class Root:
     name: str
@@ -48,7 +55,12 @@ class Root:
 
     @property
     def mounted(self) -> bool:
-        return self.path.is_dir()
+        """The root is there: its folder holds its manifest, or it is on a
+        mounted volume of its own. A folder left on the system disk where an
+        ejected drive was mounted is not."""
+        if (self.path / MANIFEST).is_file():
+            return True
+        return self.path.is_dir() and _mount_point(self.path) != Path("/")
 
 
 @dataclass(frozen=True)
@@ -135,10 +147,36 @@ def _copy(src: Path, dest: Path) -> None:
     shutil.copyfile(src, dest)
 
 
+def _promote(tmp: Path, dest: Path) -> None:
+    """Move a verified copy into place without replacing a file that
+    appeared there meanwhile: a hard link fails where the name exists. A
+    volume without hard links (exFAT) checks again just before the rename."""
+    try:
+        os.link(tmp, dest)
+    except FileExistsError:
+        tmp.unlink()
+        raise ArchiveError(f"{dest.name} appeared while it was being copied; "
+                           "an archived input is never replaced") from None
+    except OSError:
+        if dest.exists():
+            tmp.unlink()
+            raise ArchiveError(f"{dest.name} appeared while it was being "
+                               "copied; an archived input is never replaced")
+        os.replace(tmp, dest)
+        return
+    tmp.unlink()
+
+
 def put(root: Root, entry: Entry, src: Path) -> str:
-    """Put one file into one mounted root. Returns `present` or `copied`."""
+    """Put one file into one mounted root. Returns `present` or `copied`.
+    A file already there is only re-hashed; nothing archived is replaced."""
     _check_rel(entry.rel)
     dest = root.path / entry.rel
+    listed = read_manifest(root.path).get("./" + entry.rel)
+    if listed is not None and listed != entry.sha256:
+        raise ArchiveError(f"{root.name}: {entry.rel} is listed with sha256 "
+                           f"{listed[:16]}…, not {entry.sha256[:16]}…; an "
+                           "archived input is never replaced")
     if dest.exists():
         got = sha256_file(dest)
         if got != entry.sha256:
@@ -156,7 +194,7 @@ def put(root: Root, entry: Entry, src: Path) -> str:
         tmp.unlink()
         raise ArchiveError(f"{root.name}: the copy of {entry.rel} differs "
                            f"from its source (sha256 {got[:16]}…); refused")
-    os.replace(tmp, dest)
+    _promote(tmp, dest)
     _append_manifest(root.path, entry.rel, entry.sha256)
     return "copied"
 
@@ -257,6 +295,15 @@ def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
         if root is source:
             continue
         pending = read_pending(pending_dir, root)
+        if root.mounted:
+            # every file the source root lists that this root lacks, listed
+            # or not: a root can miss files archived before it was added
+            listed = {e.rel for e in pending}
+            for rel, digest in sorted(manifest.items()):
+                rel = rel.removeprefix("./")
+                if rel not in listed and not (root.path / rel).exists():
+                    pending.append(Entry(rel=rel, sha256=digest,
+                                         bytes=(source.path / rel).stat().st_size))
         if not pending:
             report[root.name] = {"pending": 0}
             continue

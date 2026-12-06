@@ -162,9 +162,10 @@ def test_the_maintainer_file_is_read_without_printing_a_name(tmp_path, capsys):
     rule, accounts, tracker = S.load_maintainer(tmp_path)
     assert rule == "exclude" and accounts == {ACCOUNT} and tracker == {"lantern"}
     assert ACCOUNT not in capsys.readouterr().out
-    (tmp_path / "maintainer_accounts.toml").write_text('rule = "count"\n')
-    with pytest.raises(S.ScreenError):
-        S.load_maintainer(tmp_path)
+    for rule in ("count", "flag"):
+        (tmp_path / "maintainer_accounts.toml").write_text(f'rule = "{rule}"\n')
+        with pytest.raises(S.ScreenError):
+            S.load_maintainer(tmp_path)
 
 
 # ---------------------------------------------------------------------------
@@ -201,3 +202,12 @@ def test_the_migration_check_s_tolerance():
     assert S.migration_difference(a, a)["within_tolerance"]
     assert S.migration_difference(a, a - {"w1"})["within_tolerance"]
     assert not S.migration_difference(a, a - {"w1", "w2", "w3"})["within_tolerance"]
+
+
+def test_an_api_error_stops_the_maintainer_screen():
+    class Refusing:
+        def get_text(self, url):
+            return json.dumps({"error": {"code": "ratelimited"}})
+    pages = [S.Page("apple", "apple", 1, 0, 2, "t")]
+    with pytest.raises(S.ScreenError, match="cannot be trusted"):
+        S.maintainer_pages(pages, {ACCOUNT}, set(), Refusing())

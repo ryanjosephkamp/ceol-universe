@@ -7,10 +7,12 @@ saved copy of that page. A resolver returns the version string verbatim,
 the release date, and each file with its URL and the provider's checksum.
 
 - `wikimedia_run`: the newest `enwiktionary-YYYYMMDD` run dated on or before
-  the cut whose `dumpstatus.json` says the dump is done; the source's
-  `dump_file` names the file (pages-articles or the all-titles list). If a
-  run no longer offers pages-articles, the MediaWiki Content File Export of
-  the same date, accepted only once its `SHA256SUMS` exists.
+  the cut whose `dumpstatus.json` says the dump was done on or before the
+  cut; the source's `dump_file` names the file (pages-articles or the
+  all-titles list). If a run no longer offers pages-articles, the MediaWiki
+  Content File Export of the same date, accepted only once its `SHA256SUMS`
+  exists and was written on or before the cut; the copy of `SHA256SUMS` that
+  named the parts is the one the fetch must download.
 - `libreoffice_commit`: the newest commit of LibreOffice/dictionaries on or
   before the cut; the source's `locale` names the `.dic` and `.aff`.
 - `scowl_release`: the newest SCOWL release on SourceForge on or before the
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import datetime as dt
 import email.utils
+import hashlib
 import json
 import re
 
@@ -89,12 +92,24 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
             continue
         f = entry["files"][name]
         updated = dt.date.fromisoformat(entry["updated"][:10])
+        if updated > cut:
+            continue                      # finished after the cut
         return _resolved(
             source, run, updated,
             [{"name": name, "url": WIKIMEDIA + f["url"], "bytes": f["size"],
               "provider_checksum": f"sha1:{f['sha1']}"}],
             archive_dir=f"wiktionary/{wiki}-{run}", input_kind="pages_articles")
     raise ResolveError(f"{source.id}: no finished run on or before {cut}")
+
+
+def listing_dates(index_html: str) -> dict[str, dt.date]:
+    """name -> the date an Apache-style index lists beside it
+    (`08-Nov-2026 09:22`)."""
+    out = {}
+    for name, day in re.findall(
+            r'<a href="([^"/]+)">[^<]*</a>\s+(\d{2}-[A-Z][a-z]{2}-\d{4})', index_html):
+        out[name] = dt.datetime.strptime(day, "%d-%b-%Y").date()
+    return out
 
 
 def file_export_dates(index_html: str) -> list[str]:
@@ -111,11 +126,17 @@ def resolve_file_export(source, run: str, cut: dt.date, http,
                            f"no File Export of {day}")
     base = f"{FILE_EXPORT}/{wiki}/{day}/xml/bzip2/"
     listing = http.get_text(base)
-    if 'href="SHA256SUMS"' not in listing:
+    written = listing_dates(listing).get("SHA256SUMS")
+    if written is None:
         raise ResolveError(f"{source.id}: the File Export of {day} has no "
                            "SHA256SUMS yet, so it is not complete")
+    if written > cut:
+        raise ResolveError(f"{source.id}: the File Export of {day} was "
+                           f"completed on {written}, after the cut {cut}")
     sums_text = http.get_text(base + "SHA256SUMS")
-    files = [{"name": "SHA256SUMS", "url": base + "SHA256SUMS", "role": "sha256sums"}]
+    sums_sha = hashlib.sha256(sums_text.encode("utf-8")).hexdigest()
+    files = [{"name": "SHA256SUMS", "url": base + "SHA256SUMS",
+              "role": "sha256sums", "provider_checksum": f"sha256:{sums_sha}"}]
     for line in sums_text.splitlines():
         if not line.strip():
             continue
@@ -187,10 +208,13 @@ def resolve_scowl(source, cut: dt.date, http) -> dict:
     if not releases:
         raise ResolveError(f"{source.id}: no release on or before {cut}")
     r = max(releases, key=lambda r: (r["date"], r["version"]))
+    if not r["md5"]:
+        raise ResolveError(f"{source.id}: the feed states no md5 for "
+                           f"{r['name']}; it cannot be verified")
     url = f"https://downloads.sourceforge.net/wordlist/{r['name']}"
     return _resolved(source, r["version"], r["date"],
                      [{"name": r["name"], "url": url,
-                       **({"provider_checksum": f"md5:{r['md5']}"} if r["md5"] else {})}],
+                       "provider_checksum": f"md5:{r['md5']}"}],
                      archive_dir=f"scowl/{r['version']}")
 
 

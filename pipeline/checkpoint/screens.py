@@ -154,8 +154,10 @@ def load_maintainer(private_dir: Path) -> tuple[str, set[str], set[str]]:
     with open(path, "rb") as f:
         data = tomllib.load(f)
     rule = data.get("rule", "exclude")
-    if rule not in ("exclude", "flag"):
-        raise ScreenError(f"maintainer rule {rule!r} is neither exclude nor flag")
+    if rule != "exclude":
+        raise ScreenError(f"maintainer rule {rule!r}: only `exclude` is built "
+                          "(R-012); a flagged entry would need a mark the "
+                          "release does not carry")
     accounts = {account_name(a["username"]) for a in data.get("account", [])
                 if a.get("wiki", "en.wiktionary.org") == "en.wiktionary.org"}
     tracker_path = Path(private_dir) / "maintainer_tracker.tsv"
@@ -195,8 +197,15 @@ def maintainer_edit(revisions: list[dict], accounts: set[str],
 
 
 def _api(http, **params) -> dict:
+    """One API answer. An error, a warning, or an answer without its
+    `query` stops the screen: an empty answer read as "no edits" would let
+    the maintainer's pages through."""
     params = {"format": "json", "formatversion": "2", **params}
-    return json.loads(http.get_text(f"{API}?{urllib.parse.urlencode(params)}"))
+    data = json.loads(http.get_text(f"{API}?{urllib.parse.urlencode(params)}"))
+    if "error" in data or "warnings" in data or "query" not in data:
+        raise ScreenError(f"the MediaWiki API refused a {params.get('list') or params.get('prop')} "
+                          "request; the maintainer screen cannot be trusted")
+    return data
 
 
 def contributed_pages(http, account: str) -> set[int]:
@@ -372,7 +381,7 @@ def checkpoint_screens(ctx) -> list[Path]:
         raise ScreenError("the maintainer rule names no account and no tracker")
     mine = maintainer_pages(pages, accounts, tracker, ctx.http)
     mine_keys = {p.key for p in pages if p.page_id in mine}
-    keep = admitted - mine_keys if rule == "exclude" else admitted
+    keep = admitted - mine_keys
 
     pending_rows = sorted((p.key, p.title, p.page_id, p.rev_id, p.rev_timestamp)
                           for p in pages if p.key in pending)
@@ -387,8 +396,7 @@ def checkpoint_screens(ctx) -> list[Path]:
     screens = {"maturity": {"months": MATURITY_MONTHS, "earlier": earlier_note,
                             "open_from": open_from, "pending": len(pending)},
                "maintainer": {"rule": rule, "pages": len(mine),
-                              "keys_left": len(mine_keys & admitted)
-                              if rule == "exclude" else 0}}
+                              "keys_left": len(mine_keys & admitted)}}
     write_screened(src, derived, keep, screens)
     write_json(summary, {"applied": True, "english_keys": len(now),
                          "kept": len(keep), **screens})
@@ -396,16 +404,22 @@ def checkpoint_screens(ctx) -> list[Path]:
 
 
 def _english_set_of(ctx, ws, pin) -> set[str]:
-    """An earlier dump's English keys: the previous pin's extraction when it
-    read that dump, else the archived dump extracted into the workspace."""
+    """An earlier dump's English keys, as extracted, before any screen: the
+    previous pin's extraction when it read that dump and no screen touched
+    it (its `cache/wiktionary/`, or a `cache/derived/` whose meta records no
+    screen), else the archived dump extracted into the workspace."""
     from ceol.ingest import wiktionary_english
-    prev = Path(ctx.previous_pin) / "cache" / "derived"
-    meta_path = prev / "wiktionary_english.meta.json"
     files = [f for f in pin.files if f.role in (None, "dump", "sha256sums")]
-    if meta_path.exists():
+    for folder in (Path(ctx.previous_pin) / "cache" / "wiktionary",
+                   Path(ctx.previous_pin) / "cache" / "derived"):
+        meta_path = folder / "wiktionary_english.meta.json"
+        if not meta_path.exists():
+            continue
         meta = json.loads(meta_path.read_text())
+        if "screens" in meta:
+            continue
         if any(f.sha256 == meta.get("artifact_sha256") for f in pin.files):
-            return english_keys(prev)
+            return english_keys(folder)
     out = ws.data / "cache" / f"wiktionary-{pin.version}"
     if not (out / "wiktionary_english_all.txt").exists():
         from .steps import _archived

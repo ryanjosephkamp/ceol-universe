@@ -22,12 +22,18 @@ def _file(folder: Path, name: str, body: bytes) -> A.Entry:
                    bytes=len(body), src=path)
 
 
+def _init(root: A.Root) -> None:
+    """An archive root as it is set up: its folder with an empty manifest."""
+    root.path.mkdir(parents=True, exist_ok=True)
+    (root.path / A.MANIFEST).touch()
+
+
 def _roots(tmp_path: Path, drive_mounted: bool):
     mac = A.Root("mac", tmp_path / "mac", required=True)
-    mac.path.mkdir()
+    _init(mac)
     drive = A.Root("ssd", tmp_path / "drive", required=False)
     if drive_mounted:
-        drive.path.mkdir()
+        _init(drive)
     return mac, drive
 
 
@@ -50,7 +56,7 @@ def test_a_file_is_copied_into_every_root_and_listed_in_its_manifest(tmp_path):
 def test_an_archived_file_that_differs_is_never_replaced(tmp_path):
     mac, _ = _roots(tmp_path, drive_mounted=False)
     held = mac.path / "lists" / "a.txt"
-    held.parent.mkdir(parents=True)
+    held.parent.mkdir(parents=True, exist_ok=True)
     held.write_bytes(b"the archived bytes\n")
     e = _file(tmp_path / "fetched", "a.txt", b"other bytes\n")
     with pytest.raises(A.ArchiveError, match="never replaced"):
@@ -102,7 +108,7 @@ def test_an_unmounted_drive_gets_a_pending_list_that_sync_clears(tmp_path):
     assert A.sync([mac, drive], pending, log=lambda *_: None)["ssd"] == {
         "mounted": False, "pending": 2}
     # mounted: sync copies, re-hashes against the manifest, and clears the list
-    drive.path.mkdir()
+    _init(drive)
     report = A.sync([mac, drive], pending, log=lambda *_: None)
     assert report["ssd"]["copied"] == ["lists/a.txt", "lists/b.txt"]
     assert report["ssd"]["pending"] == 0
@@ -185,11 +191,17 @@ def test_a_step_after_one_that_ran_again_runs_again(tmp_path, monkeypatch):
     assert ran == [1, 2, 3, 2, 3]             # step 2 stale, so 3 runs too
 
 
-def test_a_new_cut_whose_sets_changed_size_stops_for_a_person(tmp_path):
+def test_a_new_cut_records_each_derived_set_that_changed(tmp_path):
     from checkpoint import steps as S
-    (tmp_path / "wiktionary_english_all.txt").write_text("apple\nriver\n")
-    with pytest.raises(S.NeedsPerson, match="wiktionary_english 831,973 to 2"):
-        S._check_set_sizes(tmp_path)
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir(), new.mkdir()
+    for folder, words in ((old, "apple\nriver\n"), (new, "apple\nriver\n")):
+        (folder / "wordnet.txt").write_text(words)
+    (old / "wiktionary_english_all.txt").write_text("apple\nriver\n")
+    (new / "wiktionary_english_all.txt").write_text("apple\nlantern\nriver\n")
+    (new / "wiktionary_english_spaced.txt").write_text("ice cream\n")
+    assert S.set_changes(new, old) == {
+        "wiktionary_english_all.txt": {"before": 2, "now": 3}}
 
 
 def test_an_archived_wheel_is_unpacked_ahead_of_the_installed_packages(tmp_path):
@@ -213,3 +225,71 @@ def test_an_archived_wheel_is_unpacked_ahead_of_the_installed_packages(tmp_path)
         z.writestr("../escape.py", "x = 1\n")
     with pytest.raises(WorkspaceError, match="unsafe"):
         ws.unpack_wheel(bad, hashlib.sha256(bad.read_bytes()).hexdigest())
+
+
+def test_a_folder_left_where_a_drive_was_mounted_is_not_a_root(tmp_path):
+    leftover = A.Root("ssd", tmp_path / "Extreme SSD" / "CEOL-pins", required=False)
+    leftover.path.mkdir(parents=True)
+    assert not leftover.mounted          # on the system disk, with no manifest
+    _init(leftover)
+    assert leftover.mounted
+
+
+def test_a_manifest_conflict_is_refused_before_anything_is_copied(tmp_path):
+    mac, _ = _roots(tmp_path, drive_mounted=False)
+    (mac.path / A.MANIFEST).write_text(f"{'1' * 64}  ./lists/a.txt\n")
+    e = _file(tmp_path / "fetched", "a.txt", b"alpha\n")
+    with pytest.raises(A.ArchiveError, match="never replaced"):
+        A.put(mac, e, e.src)
+    assert not (mac.path / "lists" / "a.txt").exists()
+
+
+def test_a_file_that_appears_during_the_copy_is_never_replaced(tmp_path, monkeypatch):
+    mac, _ = _roots(tmp_path, drive_mounted=False)
+    e = _file(tmp_path / "fetched", "a.txt", b"alpha\n")
+    real_copy = A._copy
+
+    def copy_then_race(src, dest):
+        real_copy(src, dest)
+        (mac.path / "lists" / "a.txt").write_bytes(b"another writer\n")
+    monkeypatch.setattr(A, "_copy", copy_then_race)
+    with pytest.raises(A.ArchiveError, match="appeared"):
+        A.put(mac, e, e.src)
+    assert (mac.path / "lists" / "a.txt").read_bytes() == b"another writer\n"
+
+
+def test_sync_copies_what_a_root_lacks_even_when_no_list_names_it(tmp_path):
+    mac, drive = _roots(tmp_path, drive_mounted=False)
+    e = _file(tmp_path / "fetched", "a.txt", b"alpha\n")
+    A.add([mac], [e], tmp_path / "pending", log=lambda *_: None)   # no drive yet
+    _init(drive)                                                    # added later
+    report = A.sync([mac, drive], tmp_path / "pending", log=lambda *_: None)
+    assert report["ssd"]["copied"] == ["lists/a.txt"]
+    assert A.read_manifest(drive.path) == A.read_manifest(mac.path)
+
+
+def test_an_interrupted_rerun_never_leaves_a_later_step_marked_done(tmp_path, monkeypatch):
+    import datetime as dt
+    from checkpoint import steps as S
+    ran = []
+
+    def step(n, fail=False):
+        def fn(ctx):
+            ran.append(n)
+            if fail and ran.count(n) > 1:
+                raise KeyboardInterrupt
+            p = ctx.ckpt.path(f"{n}.txt")
+            p.write_text("x")
+            return [p]
+        return fn
+    steps = ((1, "s1", step(1)), (2, "s2", step(2, fail=True)), (3, "s3", step(3)))
+    monkeypatch.setattr(S, "STEPS", steps)
+    ck = Checkpoint(tmp_path, dt.date(2027, 8, 1))
+    ck.dir.mkdir(parents=True)
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None)
+    S.run_steps(ctx, (1, 2, 3))
+    ck.path("1.txt").write_text("changed input")          # step 1 is stale
+    with pytest.raises(KeyboardInterrupt):
+        S.run_steps(ctx, (1, 2, 3))                       # stops inside step 2
+    assert ck.is_done(1, "s1")
+    assert not ck.is_done(2, "s2") and not ck.is_done(3, "s3")

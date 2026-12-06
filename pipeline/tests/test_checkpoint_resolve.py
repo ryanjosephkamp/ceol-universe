@@ -197,7 +197,8 @@ def test_a_fetch_with_a_wrong_checksum_is_refused_and_deleted(tmp_path, checksum
 def test_a_fetch_of_the_wrong_size_is_refused(tmp_path):
     body = b"alpha\n"
     item = {"name": "list.txt", "url": "https://example.invalid/list.txt",
-            "bytes": 99}
+            "bytes": 99,
+            "provider_checksum": "sha256:" + hashlib.sha256(body).hexdigest()}
     with pytest.raises(F.FetchError, match="bytes"):
         F.fetch_one(SavedPages({}, {item["url"]: body}), item, tmp_path)
     assert not (tmp_path / "list.txt").exists()
@@ -208,3 +209,56 @@ def test_the_git_blob_id_is_git_s(tmp_path):
     path.write_bytes(b"hello\n")
     # `git hash-object` of "hello\n"
     assert F.checksum_of(path, "gitblob") == "ce013625030ba8dba906f756967f9e9ca394464a"
+
+
+def test_a_fetch_with_no_provider_checksum_is_refused(tmp_path):
+    item = {"name": "list.txt", "url": "https://example.invalid/list.txt"}
+    with pytest.raises(F.FetchError, match="no checksum"):
+        F.fetch_one(SavedPages({}, {item["url"]: b"alpha\n"}), item, tmp_path)
+    assert not (tmp_path / "list.txt").exists()
+
+
+def test_a_run_finished_after_the_cut_is_not_the_cut_s_version():
+    late = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
+    for entry in late["jobs"].values():
+        entry["updated"] = "2026-12-09 10:00:00"
+    pages = _wikimedia_pages(**{
+        f"{WM}/20261201/dumpstatus.json": json.dumps(late),
+        f"{WM}/20261101/dumpstatus.json": _saved(
+            "wikimedia-enwiktionary-20260801-dumpstatus.json").replace(
+                "20260801", "20261101").replace("2026-08-04", "2026-11-04")})
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 12, 6), SavedPages(pages))
+    assert got["version"] == "20261101"
+
+
+def test_a_file_export_completed_after_the_cut_is_refused():
+    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
+    del status["jobs"]["articlesdumprecombine"]
+    pages = _wikimedia_pages(**{f"{WM}/20261101/dumpstatus.json": json.dumps(status)})
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    with pytest.raises(V.ResolveError, match="after the cut"):
+        V.resolve_wikimedia(src, dt.date(2026, 11, 5), SavedPages(pages))
+
+
+def test_the_file_export_s_sha256sums_is_held_to_the_copy_that_named_the_parts():
+    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
+    del status["jobs"]["articlesdumprecombine"]
+    pages = _wikimedia_pages(**{f"{WM}/20261101/dumpstatus.json": json.dumps(status)})
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
+    sums = _saved("file-export-enwiktionary-2026-11-01-SHA256SUMS").encode()
+    assert got["files"][0]["provider_checksum"] == \
+        "sha256:" + hashlib.sha256(sums).hexdigest()
+
+
+def test_a_scowl_release_without_an_md5_is_refused():
+    feed = _saved("sourceforge-wordlist-scowl.rss")
+    feed = __import__("re").sub(r'<media:hash algo="md5">[0-9a-f]{32}</media:hash>',
+                                "", feed)
+    with pytest.raises(V.ResolveError, match="md5"):
+        V.resolve_scowl(_source("scowl", "scowl_release"), dt.date(2026, 12, 6),
+                        SavedPages({V.SCOWL_FEED: feed}))

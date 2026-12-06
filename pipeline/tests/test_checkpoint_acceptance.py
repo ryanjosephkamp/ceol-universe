@@ -32,6 +32,9 @@ def test_the_reproduction_rebuilds_the_pin_byte_for_byte():
     result = _assert(FIRST)
     bad = [c for c in result["checks"] if c["status"] != "match"]
     assert result["reproduced"] and not bad, bad
+    # the files themselves, hashed again now, not the record of the run
+    for c in result["checks"]:
+        assert sha256_file(Path(c["path"])) == c["expected"], c["name"]
     names = {c["name"] for c in result["checks"]}
     assert "evidence.parquet" in names and "universe.parquet" in names
     assert any(n.startswith("release v2.1/") for n in names)

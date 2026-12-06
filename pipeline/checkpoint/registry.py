@@ -96,6 +96,12 @@ class Source:
         """The latest pin: the last one listed."""
         return self.pins[-1] if self.pins else None
 
+    def pin_on(self, day: dt.date) -> Pin | None:
+        """The last pin retrieved on or before `day`: what a pin built on
+        that day read, whatever was pinned after it."""
+        earlier = [p for p in self.pins if p.retrieved <= day]
+        return earlier[-1] if earlier else None
+
 
 @dataclass
 class Registry:

@@ -162,6 +162,12 @@ def step_preflight(ctx: Context) -> list[Path]:
     if status:
         raise StepError("the tree has uncommitted changes to tracked files; "
                         "a checkpoint runs only committed code")
+    if ctx.mode == "run" and (ctx.previous_pin is None
+                              or ctx.previous_history is None):
+        raise StepError("a checkpoint extends the previous pin and appends to "
+                        "its listing history: give --previous-pin and "
+                        "--previous-history (the first checkpoint's history is "
+                        "the reproduction's private/listing_history.parquet)")
     if not ctx.registry.private_loaded:
         raise StepError("the private registry overlay (withheld.toml) is "
                         "absent: set CEOL_PRIVATE_REGISTRY")
@@ -248,14 +254,14 @@ def pinned_files(ctx: Context) -> dict[str, dict]:
                 "url": item.get("url"), "files": {}})
             role = item.get("role")
             key = item["name"] if role in (None, "part") else role
-            entry["files"][key] = {
-                "path": str(ctx.ckpt.dir / item["path"])
-                if not item.get("archived_already")
-                else str(_archived(ctx, item["archive_path"])),
-                "sha256": item["sha256"], "name": item["name"]}
+            staged = ctx.ckpt.dir / item["path"] if item.get("path") else None
+            path = staged if staged is not None and staged.exists() \
+                else _archived(ctx, item["archive_path"])
+            entry["files"][key] = {"path": str(path), "sha256": item["sha256"],
+                                   "name": item["name"]}
         return out
     for source in ctx.registry:
-        pin = source.pin
+        pin = source.pin_on(ctx.ckpt.cut)
         if pin is None:
             continue
         files = {}
@@ -424,7 +430,19 @@ def step_measure(ctx: Context) -> list[Path]:
                         "(--previous-pin or CEOL_PREVIOUS_PIN)")
     carried = carry_previous_pin(ctx.previous_pin, ws.data)
     if ctx.mode == "run":
-        _check_set_sizes(ws.data / "cache" / "derived")
+        changes = set_changes(ws.data / "cache" / "derived",
+                              Path(ctx.previous_pin) / "cache" / "derived")
+        found = candidates(ctx, ws)
+        write_json(ctx.ckpt.path("changes.json"),
+                   {"sets": changes, "candidates": len(found)})
+        if changes:
+            raise NeedsPerson(
+                f"{len(changes)} derived set(s) differ from the previous pin's "
+                "(changes.json). The evidence build and the layers after it "
+                "hold every set to the pin of November 14, 2026 (its sizes and "
+                "records), and the spaced rows are carried from the previous "
+                "pin; measuring changed sets is a code change for a person "
+                "before step 6 can run on this cut")
     # the rows: the previous pin's
     place(ctx.previous_pin / "universe.parquet", ws.data / "universe.parquet")
     ws.run("06-evidence", "research.evidence.build_evidence")
@@ -434,33 +452,36 @@ def step_measure(ctx: Context) -> list[Path]:
               "universe_sha256": sha256_file(ws.data / "universe.parquet"),
               "evidence_sha256": sha256_file(out)}
     if ctx.mode == "run":
-        record["candidates"] = len(candidates(ctx, ws))
+        record["candidates"] = read_json(ctx.ckpt.path("changes.json"))["candidates"]
     write_json(rows, record)
     return [out, rows]
 
 
-def _check_set_sizes(derived: Path) -> None:
-    """The evidence build holds each derived set to the size the pin of
-    November 14, 2026 recorded. A new cut whose sets differ stops here for
-    a person: the build's expected sizes are part of its code and record,
-    and moving them is a change to the code, not a step of a checkpoint."""
-    from research.evidence.build_evidence import EXPECTED_TOTALS
+#: the derived files step 6's evidence build reads, compared with the
+#: previous pin's before a new cut is measured
+MEASURED_SETS = tuple(n for n in CENSUS_FILES if not n.endswith(".meta.json")) + (
+    "wiktionary_english.txt", "wiktionary_english_all.txt",
+    "wiktionary_english_nouns.txt", "wiktionary_english_spaced.txt")
+
+
+def set_changes(derived: Path, previous: Path) -> dict[str, dict]:
+    """Each measured set that differs from the previous pin's: its size
+    then and now. The spaced set, new with the command, is compared only
+    where the previous pin wrote one."""
     from .screens import read_set
-    changed = []
-    for src, want in EXPECTED_TOTALS.items():
-        if src == "wiktionary_english":
-            got = len(read_set(derived / "wiktionary_english_all.txt"))
-        else:
-            got = len(read_set(derived / f"{src}.txt")
-                      | read_set(derived / f"{src}_plain.txt"))
-        if got != want:
-            changed.append(f"{src} {want:,} to {got:,}")
-    if changed:
-        raise NeedsPerson(
-            "the derived sets changed size (" + "; ".join(changed) + "), and "
-            "the evidence build holds each to the pin's size: updating its "
-            "expected sizes and records is a code change for a person before "
-            "step 6 can measure this cut")
+    out = {}
+    for name in MEASURED_SETS:
+        old_path, new_path = previous / name, derived / name
+        if not old_path.exists():
+            if name == "wiktionary_english_spaced.txt" or not new_path.exists():
+                continue
+        elif new_path.exists() and sha256_file(old_path) == sha256_file(new_path):
+            continue
+        old = read_set(old_path) if old_path.exists() else set()
+        new = read_set(new_path)
+        if old != new:
+            out[name] = {"before": len(old), "now": len(new)}
+    return out
 
 
 def published_strings(ctx: Context, derived: Path) -> set[str]:
@@ -516,9 +537,11 @@ def step_pin_release(ctx: Context) -> list[Path]:
                 raise StepError("the rebuilt rows differ from the rows step 6 "
                                 "measured; step 6 must run again on them")
     for version in RELEASES:
-        ws.run(f"08-release-{version}", "research.release.build_release",
-               "--version", version)
         rel = ws.data / "release" / f"ceol-universe-{version}"
+        # a folder a stopped run left is rebuilt, never read
+        replace = ("--replace",) if rel.exists() else ()
+        ws.run(f"08-release-{version}", "research.release.build_release",
+               "--version", version, *replace)
         outputs += sorted(p for p in rel.iterdir() if p.is_file())
     open_dir = ctx.ckpt.path("release", "open")
     if open_dir.exists():
@@ -548,14 +571,38 @@ def _public_history(ctx: Context, ws: Workspace) -> Path:
 # Step 9
 # ---------------------------------------------------------------------------
 
-def _compare(name: str, path: Path, expected: str | None) -> dict:
+def _compare(name: str, path: Path, expected: str | None,
+             authority: str = "committed record") -> dict:
+    base = {"name": name, "path": str(path), "authority": authority}
     if expected is None:
-        return {"name": name, "status": "no record"}
+        return {**base, "status": "no record"}
     if not path.exists():
-        return {"name": name, "status": "absent", "expected": expected}
+        return {**base, "status": "absent", "expected": expected}
     got = sha256_file(path)
-    return {"name": name, "status": "match" if got == expected else "DIFFERS",
+    return {**base, "status": "match" if got == expected else "DIFFERS",
             "sha256": got, "expected": expected}
+
+
+def committed_hashes(ctx: Context) -> dict[str, str]:
+    """Each derived file the committed census records name a sha256 for:
+    the census's derived sets, and the space census's anchors and spaced
+    sets."""
+    out = {}
+    census = _committed_json(ctx, "reference/research/census/census.json")
+    for sid, src in census["sources"].items():
+        if "derived_sha256" in src:
+            out[f"{sid}.txt"] = src["derived_sha256"]
+    wk = _committed_json(
+        ctx, "reference/research/space_census/wiktionary_census.json")
+    out["wiktionary_english_all.txt"] = wk["anchor"]["english_all"]["sha256"]
+    out["wiktionary_english.txt"] = wk["anchor"]["exceptions"]["sha256"]
+    out["wiktionary_english_nouns.txt"] = wk["anchor"]["nouns"]["sha256"]
+    out["space_census/wiktionary_spaced.jsonl"] = wk["spaced_jsonl_sha256"]
+    wn = _committed_json(ctx, "reference/research/space_census/wordnet_census.json")
+    out["wordnet.txt"] = wn["anchor"]["exception_sha256"]
+    out["wordnet_plain.txt"] = wn["anchor"]["plain_sha256"]
+    out["space_census/wordnet_spaced.jsonl"] = wn["spaced_jsonl_sha256"]
+    return out
 
 
 def reproduction_checks(ctx: Context) -> list[dict]:
@@ -564,22 +611,39 @@ def reproduction_checks(ctx: Context) -> list[dict]:
     checks = []
     prev = ctx.previous_pin
     derived = ws.data / "cache" / "derived"
+    committed = committed_hashes(ctx)
+    # a committed record's sha256 where one names the file; else the
+    # previous pin's own file (the metas, the plain sets, the SCOWL tiers)
     for name in DERIVED_FILES:
+        if name in committed:
+            checks.append(_compare(f"derived/{name}", derived / name,
+                                   committed[name]))
+            continue
         old = prev / "cache" / "derived" / name
         checks.append(_compare(f"derived/{name}", derived / name,
-                               sha256_file(old) if old.exists() else None))
+                               sha256_file(old) if old.exists() else None,
+                               "the previous pin's file"))
     for rel in SPACE_CENSUS_FILES:
+        if rel in committed:
+            checks.append(_compare(rel, ws.data / "cache" / rel, committed[rel]))
+            continue
         old = prev / "cache" / rel
         checks.append(_compare(rel, ws.data / "cache" / rel,
-                               sha256_file(old) if old.exists() else None))
+                               sha256_file(old) if old.exists() else None,
+                               "the previous pin's file"))
     from ceol.ingest.evidence_sources import EOL_DERIVED_PINS
     lists_dir = ws.inputs / "english-openlist" / ".cache" / "sources" / "derived"
     for sid in OWN_LISTS:
         checks.append(_compare(f"lists/{sid}.txt", lists_dir / f"{sid}.txt",
                                EOL_DERIVED_PINS[sid][0]))
     rec, keys = EVIDENCE_RECORD
+    evidence = _committed_json(ctx, rec)
     checks.append(_compare("evidence.parquet", ws.data / "evidence.parquet",
-                           _dig(_committed_json(ctx, rec), keys)))
+                           _dig(evidence, keys)))
+    checks.append(_compare(
+        "wordnet_beyond_frame.txt",
+        ws.pipeline / "research" / "evidence" / "wordnet_beyond_frame.txt",
+        evidence["artifacts"]["wordnet_beyond_frame_sha256"]))
     for name, _module, rec, keys in LAYERS:
         checks.append(_compare(name, ws.data / name,
                                _dig(_committed_json(ctx, rec), keys)))
@@ -708,6 +772,9 @@ def run_steps(ctx: Context, numbers: tuple[int, ...],
             ctx.log(f"[checkpoint] step {number} ({name}): done, kept")
             continue
         rerun = True
+        # this step's marker and every later one go before it runs, so an
+        # interrupted run never leaves a later step marked done on old inputs
+        ctx.ckpt.clear_from(number)
         ctx.log(f"[checkpoint] step {number} ({name}): running "
                 f"({dt.datetime.now().strftime('%H:%M:%S')})")
         outputs = fn(ctx)
