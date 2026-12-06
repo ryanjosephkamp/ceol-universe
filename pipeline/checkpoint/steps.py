@@ -347,16 +347,18 @@ def _start_space_census(ctx: Context, ws: Workspace, dump: Path, sha: str):
     # the archived file
     place(dump, ws.data / "cache" / "raw" /
           "enwiktionary-20260804-pages-articles.xml.bz2", sha)
-    env = ws.env({"PYTHONPATH": f"{ref}:{ws.pipeline}",
-                  "HOME": str(ws.inputs / "home"),
+    # the scripts import only the grammar; run by path, each finds its
+    # outputs from its own location (reference/.cache, reference/research)
+    env = ws.env({"HOME": str(ws.inputs / "home"),
                   "NLTK_DATA": str(ws.inputs / "home" / "nltk_data")})
     ws.logs.mkdir(parents=True, exist_ok=True)
     procs = []
     for name in ("run_wordnet_census", "run_wiktionary_stream"):
+        script = ref / "research" / "space_census" / f"{name}.py"
         log = open(ws.logs / f"04-space-{name}.log", "w", encoding="utf-8")
         procs.append((name, log, subprocess.Popen(
-            [sys.executable, "-m", f"research.space_census.{name}"],
-            cwd=ref, env=env, stdout=log, stderr=subprocess.STDOUT)))
+            [sys.executable, str(script)], cwd=ref, env=env, stdout=log,
+            stderr=subprocess.STDOUT)))
     return procs
 
 
