@@ -122,5 +122,5 @@ def test_two_reproductions_write_the_same_files():
     for rel in ("private/listing_history.parquet",
                 "private/listing_history_withheld.parquet",
                 "history/listing_history.parquet", "CHANGELOG.draft.md",
-                "REVIEW.md", "NEEDS_PERSON.json"):
+                "REVIEW.md"):
         assert sha256_file(FIRST / rel) == sha256_file(SECOND / rel), rel

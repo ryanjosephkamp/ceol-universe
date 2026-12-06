@@ -323,3 +323,19 @@ def test_a_download_error_never_quotes_its_url():
         with pytest.raises(F.FetchError) as err:
             F.fetch_one(Broken(), item, Path(tmp), label="held (a withheld file)")
     assert "private path" not in str(err.value) and "example.invalid" not in str(err.value)
+
+
+def test_an_export_folder_not_published_yet_sends_the_resolver_to_the_older_dump():
+    import io
+    import urllib.error
+
+    class NotYet(SavedPages):
+        def get_text(self, url):
+            if url == f"{FE}/2026-11-01/xml/bzip2/":
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())
+            return super().get_text(url)
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 11, 30),
+                              NotYet(_ended_run_pages("20260801 20261101")))
+    assert got["version"] == "20260801"

@@ -208,7 +208,18 @@ def settings(ctx: Context) -> dict:
         if history and Path(history).exists() else None,
         "private_registry": str(ctx.private_registry)
         if ctx.private_registry else None,
+        # the private files steps 4 to 11 read: the withheld sources' pins
+        # and the maintainer's accounts and tracker
+        "private_files": {
+            name: sha256_file(Path(ctx.private_registry) / name)
+            for name in PRIVATE_FILES
+            if ctx.private_registry and (Path(ctx.private_registry) / name).exists()},
     }
+
+
+#: the private registry's files whose change makes a resume run again
+PRIVATE_FILES = ("withheld.toml", "maintainer_accounts.toml",
+                 "maintainer_tracker.tsv")
 
 
 # ---------------------------------------------------------------------------
@@ -252,10 +263,31 @@ def step_archive(ctx: Context) -> list[Path]:
     out.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
     rep = ctx.ckpt.path("archive.json")
     write_json(rep, report)
-    # the copies in every mounted root too: one lost makes step 3 run again
-    copies = [root.path / e.rel for root in ctx.roots if root.mounted
-              for e in entries]
+    # the copies in every required root too: one lost makes step 3 run
+    # again (an optional root's copies are kept by its pending list and
+    # archive-sync, so unmounting it never forces a rerun)
+    copies = [root.path / e.rel for root in ctx.roots
+              if root.required and root.mounted for e in entries]
     return [out, rep] + copies
+
+
+def archive_lines_hold(ctx: Context) -> bool:
+    """Every fetched file is still listed, with its sha256, in every
+    required root's manifest."""
+    fetched = read_json(ctx.ckpt.path("fetch.json"))
+    for root in ctx.roots:
+        if not root.required:
+            continue
+        listed = archive_mod.read_manifest(root.path)
+        for item in fetched["files"]:
+            if listed.get("./" + item["archive_path"]) != item["sha256"]:
+                return False
+    return True
+
+
+def carried_aggregate_holds(ctx: Context) -> bool:
+    gb, sha = carried_aggregate(ctx, ctx.ws)
+    return gb.exists() and sha256_file(gb) == sha
 
 
 # ---------------------------------------------------------------------------
@@ -826,6 +858,8 @@ REPRODUCE = (0, 4, 5, 6, 7, 8, 9, 10)
 #: the steps that run every time: the assertions hash files that earlier
 #: steps' markers do not cover, so a kept result could be stale
 ALWAYS_RUN = (9,)
+#: what a kept step's result also needs, beyond its outputs' sha256s
+KEPT_CHECKS = {"archive": archive_lines_hold, "measure": carried_aggregate_holds}
 
 
 def run_steps(ctx: Context, numbers: tuple[int, ...],
@@ -864,7 +898,8 @@ def run_steps(ctx: Context, numbers: tuple[int, ...],
         if to_step is not None and number > to_step:
             break
         if not rerun and number not in ALWAYS_RUN and \
-                ctx.ckpt.is_done(number, name):
+                ctx.ckpt.is_done(number, name) and \
+                KEPT_CHECKS.get(name, lambda _ctx: True)(ctx):
             ctx.log(f"[checkpoint] step {number} ({name}): done, kept")
             continue
         rerun = True

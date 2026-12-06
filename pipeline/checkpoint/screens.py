@@ -39,7 +39,7 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-from .layout import write_json
+from .layout import sha256_file, write_json
 
 MATURITY_MONTHS = 6
 #: a share of the English set above which a change of input kind stops the
@@ -86,8 +86,22 @@ def read_set(path: Path) -> set[str]:
         return {line.rstrip("\n") for line in f if line.strip()}
 
 
-#: written last into an extraction folder the screen made: it is whole
+#: written last into an extraction folder the screen made: each file's
+#: sha256, so that the folder counts only while every file keeps it
 COMPLETE = ".complete"
+
+
+def _whole(folder: Path) -> bool:
+    stamp = folder / COMPLETE
+    if not stamp.exists():
+        return False
+    try:
+        files = json.loads(stamp.read_text())
+    except json.JSONDecodeError:
+        return False
+    return bool(files) and all((folder / n).exists() and
+                               sha256_file(folder / n) == sha
+                               for n, sha in files.items())
 
 
 def spaced_keys(folder: Path) -> set[str] | None:
@@ -464,7 +478,7 @@ def _english_set_of(ctx, ws, pin) -> set[str]:
         if any(f.sha256 == meta.get("artifact_sha256") for f in pin.files):
             return english_keys(folder)
     out = ws.data / "cache" / f"wiktionary-{pin.version}"
-    if out.exists() and not (out / COMPLETE).exists():
+    if out.exists() and not _whole(out):
         shutil.rmtree(out)                # not known to be whole: again
     if not out.exists():
         from .steps import _archived, stage_export
@@ -487,7 +501,9 @@ def _english_set_of(ctx, ws, pin) -> set[str]:
             f = next(f for f in pin.files if f.role in (None, "dump"))
             wiktionary_english.run(dump=_archived(ctx, f.archive_path),
                                    out_dir=out, pin=f.sha256, log=ctx.log)
-        (out / COMPLETE).write_text("the extraction finished\n")
+        (out / COMPLETE).write_text(json.dumps(
+            {p.name: sha256_file(p) for p in sorted(out.iterdir())
+             if p.name != COMPLETE}, indent=1) + "\n")
         out.rename(final)
         out = final
     return english_keys(out)

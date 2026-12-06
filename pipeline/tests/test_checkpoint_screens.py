@@ -259,3 +259,16 @@ def test_an_answer_without_contributions_stops_the_screen(answer, message):
     pages = [S.Page("apple", "apple", 1, 0, 2, "t")]
     with pytest.raises(S.ScreenError, match=message):
         S.maintainer_pages(pages, {S.account_name(ACCOUNT)}, set(), Api())
+
+
+def test_an_extraction_counts_only_while_its_stamp_holds(tmp_path):
+    import hashlib
+    folder = tmp_path / "wiktionary-20260201"
+    folder.mkdir()
+    (folder / "wiktionary_english_all.txt").write_text("apple\n")
+    assert not S._whole(folder)                        # no stamp
+    (folder / S.COMPLETE).write_text(json.dumps({
+        "wiktionary_english_all.txt": hashlib.sha256(b"apple\n").hexdigest()}))
+    assert S._whole(folder)
+    (folder / "wiktionary_english_all.txt").unlink()   # a file lost
+    assert not S._whole(folder)

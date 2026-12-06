@@ -32,6 +32,7 @@ import email.utils
 import hashlib
 import json
 import re
+import urllib.error
 
 WIKIMEDIA = "https://dumps.wikimedia.org"
 FILE_EXPORT = f"{WIKIMEDIA}/other/mediawiki_content_current"
@@ -140,7 +141,13 @@ def resolve_file_export(source, run: str, cut: dt.date, http,
         raise ResolveError(f"{source.id}: run {run} has no pages-articles and "
                            f"no File Export of {day}")
     base = f"{FILE_EXPORT}/{wiki}/{day}/xml/bzip2/"
-    listing = http.get_text(base)
+    try:
+        listing = http.get_text(base)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        raise ResolveError(f"{source.id}: the File Export of {day} has no "
+                           "xml/bzip2 folder yet, so it is not complete") from None
     written = listing_dates(listing).get("SHA256SUMS")
     if written is None:
         raise ResolveError(f"{source.id}: the File Export of {day} has no "

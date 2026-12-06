@@ -167,8 +167,13 @@ def main(argv: list[str] | None = None) -> int:
         where = _abs(getattr(args, "private_registry", None) or
                      registry_mod.PRIVATE_REGISTRY) / "logs" / "last-error.txt"
         try:
+            # the frames (code and line) and the error's type, never its
+            # message, which is where a path or a URL would be
             where.parent.mkdir(parents=True, exist_ok=True)
-            where.write_text(traceback.format_exc(), encoding="utf-8")
+            where.write_text("".join(traceback.format_tb(e.__traceback__))
+                             + f"{type(e).__name__}"
+                             + (f" (errno {e.errno})" if isinstance(e, OSError)
+                                else "") + "\n", encoding="utf-8")
             note = "the full error is in the private registry's logs/last-error.txt"
         except OSError:
             note = "the full error could not be written down"

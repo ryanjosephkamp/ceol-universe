@@ -545,7 +545,13 @@ def test_step_3_is_done_only_while_every_root_keeps_its_copy(tmp_path):
     ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
                     roots=[mac, drive], pending_dir=tmp_path / "pending")
     outputs = S.step_archive(ctx)
-    assert mac.path / e.rel in outputs and drive.path / e.rel in outputs
+    # the required root's copy; the optional root's is kept by its pending
+    # list, so unmounting it never forces a rerun
+    assert mac.path / e.rel in outputs and drive.path / e.rel not in outputs
+    assert S.archive_lines_hold(ctx)
+    # a manifest line lost from the required root: step 3 is not done
+    (mac.path / A.MANIFEST).write_text("")
+    assert not S.archive_lines_hold(ctx)
 
 
 def test_a_resume_with_other_settings_is_refused(tmp_path, monkeypatch):
