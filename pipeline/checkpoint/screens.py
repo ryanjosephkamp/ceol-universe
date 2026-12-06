@@ -232,8 +232,15 @@ def contributed_pages(http, account: str) -> set[int]:
     while True:
         data = _api(http, action="query", list="usercontribs", ucuser=account,
                     ucnamespace="0", uclimit="500", ucprop="ids", **cont)
-        ids |= {c["pageid"] for c in data.get("query", {}).get("usercontribs", [])}
+        if "usercontribs" not in data["query"]:
+            raise ScreenError("the API's answer holds no contribution list; "
+                              "the maintainer screen cannot be trusted")
+        ids |= {c["pageid"] for c in data["query"]["usercontribs"]}
         if "continue" not in data:
+            if not ids:
+                raise ScreenError("an account in the maintainer file has no "
+                                  "namespace-0 edits by the API's answer; a "
+                                  "person checks the account name")
             return ids
         cont = {"uccontinue": data["continue"]["uccontinue"]}
 
@@ -247,7 +254,7 @@ def page_revisions(http, page_id: int, up_to: int) -> list[dict]:
         data = _api(http, action="query", prop="revisions", pageids=str(page_id),
                     rvprop="ids|timestamp|user|content", rvslots="main",
                     rvdir="newer", rvlimit="50", rvendid=str(up_to), **cont)
-        pages = data["query"].get("pages", [])
+        pages = data["query"].get("pages")
         if not pages:
             raise ScreenError(f"page {page_id}: the API returned no page")
         for page in pages:
@@ -453,9 +460,14 @@ def _english_set_of(ctx, ws, pin) -> set[str]:
         if any(f.sha256 == meta.get("artifact_sha256") for f in pin.files):
             return english_keys(folder)
     out = ws.data / "cache" / f"wiktionary-{pin.version}"
-    if not (out / "wiktionary_english.meta.json").exists():
+    if not out.exists():
         from .steps import _archived, stage_export
-        out.mkdir(parents=True, exist_ok=True)
+        # extracted into a partial folder and renamed only when whole, so an
+        # interrupted extraction is never read as a complete one
+        final, out = out, out.with_name(out.name + ".partial")
+        if out.exists():
+            shutil.rmtree(out)
+        out.mkdir(parents=True)
         sums = [f for f in pin.files if f.role == "sha256sums"]
         if sums:
             # every part with its pinned sha256, as a new cut's export is
@@ -469,4 +481,6 @@ def _english_set_of(ctx, ws, pin) -> set[str]:
             f = next(f for f in pin.files if f.role in (None, "dump"))
             wiktionary_english.run(dump=_archived(ctx, f.archive_path),
                                    out_dir=out, pin=f.sha256, log=ctx.log)
+        out.rename(final)
+        out = final
     return english_keys(out)

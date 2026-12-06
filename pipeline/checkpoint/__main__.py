@@ -79,7 +79,7 @@ def _context(args, mode: str, cut: dt.date) -> Context:
     return Context(ckpt=ckpt, mode=mode, registry=reg,
                    previous_pin=previous, previous_history=history,
                    private_registry=private_dir, private_src=private_src,
-                   eol_repo=EOL_REPO, roots=roots,
+                   eol_repo=_abs(EOL_REPO), roots=roots,
                    pending_dir=private_dir / "pending", http=http)
 
 
@@ -159,12 +159,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[checkpoint] stopped: {e}", file=sys.stderr)
         return 1
     except OSError as e:
-        # an operating-system error names a file by its path; the path of a
-        # withheld source's file stays out of the terminal and the logs
+        # an operating-system error names a file by its path, which can be a
+        # withheld source's archive path: the full error is written to the
+        # private registry folder, and the terminal gets its type only
+        import traceback
+        where = _abs(getattr(args, "private_registry", None) or
+                     registry_mod.PRIVATE_REGISTRY) / "logs" / "last-error.txt"
+        try:
+            where.parent.mkdir(parents=True, exist_ok=True)
+            where.write_text(traceback.format_exc(), encoding="utf-8")
+            note = "the full error is in the private registry's logs/last-error.txt"
+        except OSError:
+            note = "the full error could not be written down"
         print(f"[checkpoint] stopped: {type(e).__name__} (errno {e.errno}); "
-              "rerun with CEOL_DEBUG=1 for the full error", file=sys.stderr)
-        if os.environ.get("CEOL_DEBUG"):
-            raise
+              f"{note}", file=sys.stderr)
         return 1
 
 

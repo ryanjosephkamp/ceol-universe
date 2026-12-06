@@ -246,3 +246,16 @@ def test_a_history_the_api_cannot_give_whole_stops_the_screen(pages, message):
     with pytest.raises(S.ScreenError, match=message):
         S.maintainer_pages(dump_pages, {S.account_name(ACCOUNT)}, set(),
                            Answers(pages))
+
+
+@pytest.mark.parametrize("answer, message", [
+    ({"query": {}}, "no contribution list"),
+    ({"query": {"usercontribs": []}}, "no namespace-0 edits"),
+])
+def test_an_answer_without_contributions_stops_the_screen(answer, message):
+    class Api:
+        def get_text(self, url):
+            return json.dumps(answer)
+    pages = [S.Page("apple", "apple", 1, 0, 2, "t")]
+    with pytest.raises(S.ScreenError, match=message):
+        S.maintainer_pages(pages, {S.account_name(ACCOUNT)}, set(), Api())

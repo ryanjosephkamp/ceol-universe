@@ -169,6 +169,7 @@ class Workspace:
                                   cwd=self.pipeline, env=self.env(extra_env),
                                   stdout=out, stderr=subprocess.STDOUT)
         if done.returncode != 0:
-            tail = log.read_text(encoding="utf-8", errors="replace")[-2000:]
-            raise WorkspaceError(f"{module} failed ({done.returncode}); "
-                                 f"the end of {log}:\n{tail}")
+            # the log can name a withheld source's input, so it is named,
+            # not shown; it stays in the private checkpoint folder
+            raise WorkspaceError(f"{module} failed ({done.returncode}); its "
+                                 f"output is in the checkpoint's logs/{name}.log")

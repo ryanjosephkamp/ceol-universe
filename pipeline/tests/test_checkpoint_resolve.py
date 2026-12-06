@@ -105,6 +105,21 @@ def test_a_waiting_pages_articles_dump_falls_back_to_the_older_run():
     assert got["input_kind"] == "pages_articles"
 
 
+def test_a_run_in_progress_that_lists_no_pages_articles_entry_yet_is_passed_over():
+    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
+    del status["jobs"]["articlesdumprecombine"]
+    status["jobs"]["pagetitlesdump"]["status"] = "waiting"
+    pages = _wikimedia_pages(**{f"{WM}/20261201/dumpstatus.json": json.dumps(status),
+                                f"{WM}/20261101/dumpstatus.json":
+                                    _saved("wikimedia-enwiktionary-20260801-"
+                                           "dumpstatus.json").replace(
+                                        "20260801", "20261101")})
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 12, 6), SavedPages(pages))
+    assert got["version"] == "20261101"
+
+
 def test_wikimedia_does_not_look_past_the_cut():
     src = _source("wiktionary_english", "wikimedia_run",
                   dump_file="pages-articles.xml.bz2")

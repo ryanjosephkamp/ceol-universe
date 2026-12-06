@@ -189,10 +189,17 @@ def _promote(tmp: Path, dest: Path, digest: str) -> None:
             raise ArchiveError(f"{shown(digest)} appeared at its archive path "
                                "while it was being copied; an archived input "
                                "is never replaced") from None
-        with os.fdopen(fd, "wb") as out, open(tmp, "rb") as f:
-            shutil.copyfileobj(f, out, 1 << 20)
-            out.flush()
-            os.fsync(out.fileno())
+        try:
+            with os.fdopen(fd, "wb") as out, open(tmp, "rb") as f:
+                shutil.copyfileobj(f, out, 1 << 20)
+                out.flush()
+                os.fsync(out.fileno())
+        except BaseException:
+            # this process created the file exclusively: it is its own
+            # partial copy, never an archived input
+            dest.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
+            raise
         tmp.unlink()
         if sha256_file(dest) != digest:
             raise ArchiveError(f"{shown(digest)}: the copy written in place "

@@ -216,18 +216,22 @@ def step_fetch(ctx: Context) -> list[Path]:
                        ctx.registry, ctx.roots, log=ctx.log)
     out = ctx.ckpt.path("fetch.json")
     write_json(out, record)
-    return [out]
+    # the downloaded files too: one lost before step 3 makes step 2 run again
+    return [out] + [ctx.ckpt.dir / item["path"] for item in record["files"]
+                    if item.get("path")]
 
 
 def step_archive(ctx: Context) -> list[Path]:
     fetched = read_json(ctx.ckpt.path("fetch.json"))
     entries = []
     for item in fetched["files"]:
-        if item.get("archived_already"):
-            continue
+        # every file into every root, a file some root already holds too:
+        # one root's copy never stands in for another's
+        src = ctx.ckpt.dir / item["path"] if item.get("path") \
+            else _archived(ctx, item["archive_path"])
         entries.append(archive_mod.Entry(
             rel=item["archive_path"], sha256=item["sha256"],
-            bytes=item["bytes"], src=ctx.ckpt.dir / item["path"]))
+            bytes=item["bytes"], src=src))
     report = archive_mod.add(ctx.roots, entries, ctx.pending_dir, log=ctx.log)
     lines = sorted(f"{e.sha256}  ./{e.rel}" for e in entries)
     out = ctx.ckpt.path("ARCHIVE.sha256")
@@ -582,7 +586,7 @@ def built_on(ctx: Context, version: str) -> str:
         return ctx.ckpt.cut.isoformat()
     commit = read_json(ctx.ckpt.path("preflight.json"))["commit"]
     record = json.loads(_git(ctx.repo, "show", f"{commit}:pipeline/research/"
-                             f"release/release_v{version}.json"))
+                             f"release/release_{version}.json"))
     return record["built_on"]
 
 
@@ -799,16 +803,21 @@ def run_steps(ctx: Context, numbers: tuple[int, ...],
         if removed:
             ctx.log(f"[checkpoint] cleared {', '.join(removed)}")
     started = ctx.ckpt.path("preflight.json")
-    if ctx.ckpt.marker(0, "preflight").exists() and started.exists() \
-            and ctx.repo is not None:
+    preflight_runs = 0 in numbers and not ctx.ckpt.is_done(0, "preflight")
+    if started.exists() and not preflight_runs and ctx.repo is not None:
         # the builders run from the commit step 0 recorded, the steps from
-        # this checkout: a resume on other code would mix the two
+        # this checkout: a resume on other code, committed or not, would
+        # mix the two
         was = read_json(started).get("commit")
         now = _git(ctx.repo, "rev-parse", "HEAD").strip()
         if was and was != now:
             raise StepError(f"this checkpoint was started on commit {was[:10]}, "
                             f"and the checkout is at {now[:10]}: give "
                             "--from-step 0 to run every step again on this code")
+        if _git(ctx.repo, "status", "--porcelain", "--untracked-files=no"):
+            raise StepError("the tree has uncommitted changes to tracked "
+                            "files; a checkpoint resumes only on the committed "
+                            "code it started on")
     rerun = False
     for number, name, fn in STEPS:
         if number not in numbers:

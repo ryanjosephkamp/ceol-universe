@@ -68,6 +68,10 @@ def _pin_result(source, note: str) -> dict:
 # Wikimedia
 # ---------------------------------------------------------------------------
 
+#: the dumpstatus states of an entry that will not change again
+FINISHED = ("done", "failed", "skipped")
+
+
 def wikimedia_runs(index_html: str) -> list[str]:
     """The run dates an index page lists, oldest first."""
     return sorted(set(re.findall(r'href="(\d{8})/"', index_html)))
@@ -86,6 +90,9 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
         name = f"{wiki}-{run}-{dump_file}"
         if entry is not None and entry.get("status") != "done":
             continue                      # still running: an older run may do
+        if entry is None and any(j.get("status") not in FINISHED
+                                 for j in status.get("jobs", {}).values()):
+            continue                      # a run in progress may list it later
         if entry is None or name not in entry.get("files", {}):
             # a finished run without the file: the format has ended there
             if dump_file == "pages-articles.xml.bz2":

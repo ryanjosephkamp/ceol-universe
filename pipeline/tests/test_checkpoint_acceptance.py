@@ -44,65 +44,78 @@ def _dig(d, keys):
 
 
 def required_hashes() -> dict[str, str]:
-    """What the committed records name, read from them here: label ->
-    sha256."""
-    out = {}
+    """What the committed records name, read from them here: the name of
+    the check that must hold each file -> its sha256. Two records that
+    name one file must agree."""
+    out: dict[str, str] = {}
+
+    def put(name: str, sha: str) -> None:
+        assert out.setdefault(name, sha) == sha, f"{name}: 2 records disagree"
+
     census = _record("reference/research/census/census.json")
     for sid, src in census["sources"].items():
         if "derived_sha256" in src:
-            out[f"census {sid}"] = src["derived_sha256"]
+            put(f"derived/{sid}.txt", src["derived_sha256"])
     wk = _record("reference/research/space_census/wiktionary_census.json")
-    for key in ("english_all", "exceptions", "nouns"):
-        out[f"wiktionary anchor {key}"] = wk["anchor"][key]["sha256"]
-    out["wiktionary spaced census"] = wk["spaced_jsonl_sha256"]
+    put("derived/wiktionary_english_all.txt", wk["anchor"]["english_all"]["sha256"])
+    put("derived/wiktionary_english.txt", wk["anchor"]["exceptions"]["sha256"])
+    put("derived/wiktionary_english_nouns.txt", wk["anchor"]["nouns"]["sha256"])
+    put("space_census/wiktionary_spaced.jsonl", wk["spaced_jsonl_sha256"])
     wn = _record("reference/research/space_census/wordnet_census.json")
-    out["wordnet anchor exceptions"] = wn["anchor"]["exception_sha256"]
-    out["wordnet anchor plain"] = wn["anchor"]["plain_sha256"]
-    out["wordnet spaced census"] = wn["spaced_jsonl_sha256"]
+    put("derived/wordnet.txt", wn["anchor"]["exception_sha256"])
+    put("derived/wordnet_plain.txt", wn["anchor"]["plain_sha256"])
+    put("space_census/wordnet_spaced.jsonl", wn["spaced_jsonl_sha256"])
     rec, keys = EVIDENCE_RECORD
     evidence = _record(rec)
-    out["evidence"] = _dig(evidence, keys)
-    out["wordnet beyond frame"] = evidence["artifacts"]["wordnet_beyond_frame_sha256"]
+    put("evidence.parquet", _dig(evidence, keys))
+    put("wordnet_beyond_frame.txt",
+        evidence["artifacts"]["wordnet_beyond_frame_sha256"])
     for name, _module, rec, keys in LAYERS:
-        out[f"layer {name}"] = _dig(_record(rec), keys)
+        put(name, _dig(_record(rec), keys))
     for version in ("v2.1", "v1.0"):
         record = _record(f"pipeline/research/release/release_{version}.json")
         for f in record["files"] + record.get("documents", []):
-            out[f"release {version}/{f['path']}"] = f["sha256"]
+            put(f"release {version}/{f['path']}", f["sha256"])
     record = _record("pipeline/research/release/open_subset_v1.0.json")
     for c in record["configs"]:
-        out[f"open/{c['path']}"] = c["sha256"]
+        put(f"open/{c['path']}", c["sha256"])
     for name, doc in record["documents"].items():
-        out[f"open/{name}"] = doc["sha256"]
+        put(f"open/{name}", doc["sha256"])
     return out
+
+
+def _inside(path: str, folder: Path) -> bool:
+    return Path(path).resolve().is_relative_to(folder.resolve())
 
 
 def test_the_reproduction_rebuilds_the_pin_byte_for_byte():
     result = _assert(FIRST)
     bad = [c for c in result["checks"] if c["status"] != "match"]
     assert result["reproduced"] and not bad, bad
-    # every file the report checked, hashed again now
-    rebuilt = {}
+    by_name = {c["name"]: c for c in result["checks"]}
+    # each file a committed record names: checked under its own name, in
+    # this reproduction, and hashed again now against the record itself
+    for name, sha in sorted(required_hashes().items()):
+        assert name in by_name, f"{name}: not checked"
+        path = by_name[name]["path"]
+        assert _inside(path, FIRST), name
+        assert sha256_file(Path(path)) == sha, name
+    # and every other file the report checked, hashed again now
     for c in result["checks"]:
-        got = sha256_file(Path(c["path"]))
-        assert got == c["expected"], c["name"]
-        assert Path(c["path"]).resolve().is_relative_to(FIRST.resolve()), c["name"]
-        rebuilt[got] = c["name"]
-    # and every sha256 the committed records name is among them
-    missing = {label: sha for label, sha in required_hashes().items()
-               if sha not in rebuilt}
-    assert not missing, sorted(missing)
+        assert _inside(c["path"], FIRST), c["name"]
+        assert sha256_file(Path(c["path"])) == c["expected"], c["name"]
 
 
 def test_two_reproductions_write_the_same_files():
     first, second = _assert(FIRST), _assert(SECOND)
     assert second["reproduced"], [c for c in second["checks"]
                                   if c["status"] != "match"]
-    a = {c["name"]: Path(c["path"]) for c in first["checks"]}
-    b = {c["name"]: Path(c["path"]) for c in second["checks"]}
+    a = {c["name"]: c["path"] for c in first["checks"]}
+    b = {c["name"]: c["path"] for c in second["checks"]}
     assert set(a) == set(b)
     for name in sorted(a):
-        assert sha256_file(a[name]) == sha256_file(b[name]), name
+        assert _inside(a[name], FIRST) and _inside(b[name], SECOND), name
+        assert sha256_file(Path(a[name])) == sha256_file(Path(b[name])), name
     # and the files no record names: the history and the change log
     for rel in ("private/listing_history.parquet",
                 "private/listing_history_withheld.parquet",

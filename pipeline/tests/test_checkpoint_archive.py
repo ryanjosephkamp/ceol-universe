@@ -438,9 +438,14 @@ def test_a_checkpoint_resumes_only_on_the_commit_it_started_on(tmp_path, monkeyp
             ran.append(n)
             p = ctx.ckpt.path(f"{n}.txt")
             p.write_text("x")
+            if n == 0:
+                p = ctx.ckpt.path("preflight.json")
+                p.write_text(json.dumps({"commit": S._git(ctx.repo, "rev-parse",
+                                                          "HEAD").strip()}))
             return [p]
         return fn
-    monkeypatch.setattr(S, "STEPS", tuple((n, f"s{n}", step(n)) for n in (1, 2)))
+    monkeypatch.setattr(S, "STEPS", tuple((n, f"s{n}" if n else "preflight", step(n))
+                                          for n in (0, 1, 2)))
     ck = Checkpoint(tmp_path, dt.date(2027, 8, 1))
     ck.dir.mkdir(parents=True)
     ck.path("preflight.json").write_text(json.dumps({"commit": "0" * 40}))
@@ -448,7 +453,68 @@ def test_a_checkpoint_resumes_only_on_the_commit_it_started_on(tmp_path, monkeyp
     ck.marker(0, "preflight").write_text("{}")
     ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None)
     with pytest.raises(S.StepError, match="--from-step 0"):
-        S.run_steps(ctx, (1, 2))
+        S.run_steps(ctx, (0, 1, 2))
+    # clearing step 0 without running it is no way around the check
+    with pytest.raises(S.StepError, match="--from-step 0"):
+        S.run_steps(ctx, (1, 2), from_step=0)
     assert ran == []
-    S.run_steps(ctx, (1, 2), from_step=0)        # every step again: allowed
-    assert ran == [1, 2]
+    S.run_steps(ctx, (0, 1, 2), from_step=0)     # every step again: allowed
+    assert ran == [0, 1, 2]
+
+
+def test_step_3_puts_a_file_one_root_holds_into_a_root_that_lacks_it(tmp_path):
+    import datetime as dt
+    import json
+    from checkpoint import steps as S
+    mac, drive = _roots(tmp_path, drive_mounted=True)
+    e = _file(tmp_path / "fetched", "a.txt", b"alpha\n")
+    A.add([drive], [e], tmp_path / "pending", log=lambda *_: None)  # the drive only
+    ck = Checkpoint(tmp_path / "ckpts", dt.date(2027, 8, 1))
+    ck.dir.mkdir(parents=True)
+    ck.path("fetch.json").write_text(json.dumps({"files": [{
+        "source": "panel", "version": "1", "name": "a.txt", "role": None,
+        "sha256": e.sha256, "bytes": e.bytes, "archive_path": e.rel,
+        "archived_already": True}]}))
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                    roots=[mac, drive], pending_dir=tmp_path / "pending")
+    S.step_archive(ctx)
+    assert (mac.path / e.rel).read_bytes() == b"alpha\n"
+    assert A.read_manifest(mac.path) == A.read_manifest(drive.path)
+
+
+def test_an_interrupted_exclusive_copy_leaves_nothing_at_the_archive_path(tmp_path, monkeypatch):
+    import errno
+    mac, _ = _roots(tmp_path, drive_mounted=False)
+
+    def no_links(src, dst):
+        raise OSError(errno.EPERM, "no hard links here")
+    monkeypatch.setattr(A.os, "link", no_links)
+    e = _file(tmp_path / "fetched", "a.txt", b"alpha\n")
+    real = A.shutil.copyfileobj
+
+    def stopped(*a, **k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(A.shutil, "copyfileobj", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        A.put(mac, e, e.src)
+    assert not (mac.path / e.rel).exists()
+    monkeypatch.setattr(A.shutil, "copyfileobj", real)
+    assert A.put(mac, e, e.src) == "copied"            # the retry goes through
+
+
+def test_a_reproduction_s_release_record_states_the_committed_date():
+    import datetime as dt
+    import json
+    import tempfile
+    from checkpoint import steps as S
+    with tempfile.TemporaryDirectory() as tmp:
+        ck = Checkpoint(Path(tmp), dt.date(2026, 11, 14))
+        ck.dir.mkdir(parents=True)
+        head = S._git(S.REPO_ROOT, "rev-parse", "HEAD").strip()
+        ck.path("preflight.json").write_text(json.dumps({"commit": head}))
+        ctx = S.Context(ckpt=ck, mode="reproduce", registry=None,
+                        log=lambda *_: None)
+        for version in S.RELEASES:
+            record = json.loads(S._git(S.REPO_ROOT, "show", f"{head}:pipeline/"
+                                       f"research/release/release_{version}.json"))
+            assert S.built_on(ctx, version) == record["built_on"]
