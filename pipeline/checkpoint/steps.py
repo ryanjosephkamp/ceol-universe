@@ -418,6 +418,8 @@ def step_measure(ctx: Context) -> list[Path]:
         raise StepError("the previous pin's data folder is needed "
                         "(--previous-pin or CEOL_PREVIOUS_PIN)")
     carried = carry_previous_pin(ctx.previous_pin, ws.data)
+    if ctx.mode == "run":
+        _check_set_sizes(ws.data / "cache" / "derived")
     # the rows: the previous pin's
     place(ctx.previous_pin / "universe.parquet", ws.data / "universe.parquet")
     ws.run("06-evidence", "research.evidence.build_evidence")
@@ -430,6 +432,30 @@ def step_measure(ctx: Context) -> list[Path]:
         record["candidates"] = len(candidates(ctx, ws))
     write_json(rows, record)
     return [out, rows]
+
+
+def _check_set_sizes(derived: Path) -> None:
+    """The evidence build holds each derived set to the size the pin of
+    November 14, 2026 recorded. A new cut whose sets differ stops here for
+    a person: the build's expected sizes are part of its code and record,
+    and moving them is a change to the code, not a step of a checkpoint."""
+    from research.evidence.build_evidence import EXPECTED_TOTALS
+    from .screens import read_set
+    changed = []
+    for src, want in EXPECTED_TOTALS.items():
+        if src == "wiktionary_english":
+            got = len(read_set(derived / "wiktionary_english_all.txt"))
+        else:
+            got = len(read_set(derived / f"{src}.txt")
+                      | read_set(derived / f"{src}_plain.txt"))
+        if got != want:
+            changed.append(f"{src} {want:,} to {got:,}")
+    if changed:
+        raise NeedsPerson(
+            "the derived sets changed size (" + "; ".join(changed) + "), and "
+            "the evidence build holds each to the pin's size: updating its "
+            "expected sizes and records is a code change for a person before "
+            "step 6 can measure this cut")
 
 
 def published_strings(ctx: Context, derived: Path) -> set[str]:

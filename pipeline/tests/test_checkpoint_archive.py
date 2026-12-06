@@ -183,3 +183,10 @@ def test_a_step_after_one_that_ran_again_runs_again(tmp_path, monkeypatch):
     ck.path("2.txt").write_text("edited")
     S.run_steps(ctx, (1, 2, 3))
     assert ran == [1, 2, 3, 2, 3]             # step 2 stale, so 3 runs too
+
+
+def test_a_new_cut_whose_sets_changed_size_stops_for_a_person(tmp_path):
+    from checkpoint import steps as S
+    (tmp_path / "wiktionary_english_all.txt").write_text("apple\nriver\n")
+    with pytest.raises(S.NeedsPerson, match="wiktionary_english 831,973 to 2"):
+        S._check_set_sizes(tmp_path)
