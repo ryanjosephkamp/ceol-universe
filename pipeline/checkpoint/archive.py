@@ -355,12 +355,21 @@ def add(roots: list[Root], entries: list[Entry], pending_dir: Path,
 
 def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
     """Copy each root's pending files from the first required root, re-hash
-    each copy against that root's manifest, and clear the list. Every file a
-    mounted root already holds is re-hashed too: one whose bytes changed
-    stops the sync (an archived input is never replaced)."""
+    each copy against that root's manifest, and clear the list. Every file
+    the source root and a mounted root already hold is re-hashed too: one
+    whose bytes changed stops the sync (an archived input is never
+    replaced)."""
     source = next(r for r in roots if r.required)
     if not source.mounted:
         raise ArchiveError(f"the source root `{source.name}` is not there")
+    # the root every copy comes from, re-hashed first: a changed file there
+    # stops the sync (the other root's copy may be the good one)
+    checked = verify(source)
+    if checked["bad"] or checked["missing"]:
+        raise ArchiveError(f"`{source.name}`: {len(checked['bad'])} file(s) no "
+                           f"longer hash to its manifest and "
+                           f"{len(checked['missing'])} are gone; a person "
+                           "decides which copy is good")
     manifest = read_manifest(source.path)
     report: dict[str, dict] = {}
     for root in roots:

@@ -604,3 +604,50 @@ def test_a_resume_with_other_settings_is_refused(tmp_path, monkeypatch):
         pytest.skip("the checkout has uncommitted changes, which stop first")
     with pytest.raises(S.StepError, match="previous_history"):
         S.run_steps(ctx, (1,))
+
+
+def test_sync_stops_when_the_source_root_s_copy_changed(tmp_path):
+    mac, drive = _roots(tmp_path, drive_mounted=True)
+    e = _file(tmp_path / "fetched", "a.txt", b"alpha\n")
+    A.add([mac, drive], [e], tmp_path / "pending", log=lambda *_: None)
+    (mac.path / e.rel).write_bytes(b"alphb\n")        # the Mac's bytes changed
+    with pytest.raises(A.ArchiveError, match="a person decides"):
+        A.sync([mac, drive], tmp_path / "pending", log=lambda *_: None)
+    assert (drive.path / e.rel).read_bytes() == b"alpha\n"
+
+
+def test_step_0_starts_a_clean_workspace_and_follows_no_link(tmp_path):
+    import datetime as dt
+    from checkpoint import steps as S
+    outside = tmp_path / "openlist"
+    outside.mkdir()
+    (outside / "kept.txt").write_text("the checkout's file\n")
+    ck = Checkpoint(tmp_path / "ckpts", dt.date(2027, 8, 1))
+    for name in S.WORKSPACE:
+        (ck.dir / name).mkdir(parents=True)
+    (ck.dir / "data" / "universe.parquet").write_text("an earlier pin's rows\n")
+    (ck.dir / "inputs" / "openlist").symlink_to(outside)
+    (ck.dir / "fetch.json").write_text("{}")
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None)
+    assert S.clear_workspace(ctx) == list(S.WORKSPACE)
+    assert not any((ck.dir / name).exists() for name in S.WORKSPACE)
+    assert (outside / "kept.txt").read_text() == "the checkout's file\n"
+    assert (ck.dir / "fetch.json").exists()
+
+
+def test_status_shows_what_a_resume_would_do(tmp_path, monkeypatch):
+    import datetime as dt
+    from checkpoint import steps as S
+    monkeypatch.setattr(S, "STEPS", tuple(
+        (n, f"s{n}", lambda ctx: []) for n in (1, 2, 9, 10)))
+    monkeypatch.setattr(S, "KEPT_CHECKS", {"s2": lambda ctx: False})
+    ck = Checkpoint(tmp_path, dt.date(2027, 8, 1))
+    for n in (1, 2, 9, 10):
+        ck.mark_done(n, f"s{n}", [])
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None)
+    assert S.resume_plan(ctx, (1, 2, 9, 10)) == [
+        (1, "s1", "done"), (2, "s2", "runs again"),
+        (9, "s9", "done; runs again on every resume"), (10, "s10", "runs again")]
+    monkeypatch.setattr(S, "KEPT_CHECKS", {})
+    assert [s for _n, _name, s in S.resume_plan(ctx, (1, 2, 9, 10))] == [
+        "done", "done", "done; runs again on every resume", "runs again"]

@@ -41,10 +41,15 @@ def _ctx(tmp_path, mode: str = "run") -> Context:
 
 def test_the_documents_name_no_withheld_source(tmp_path):
     ctx = _ctx(tmp_path)
+    # a withheld source that moved, as a misconfigured resolver would report
+    write_json(ctx.ckpt.path("resolved.json"), {"sources": [
+        {"source": "open_panel", "version": "2027-07", "files": [{}]},
+        {"source": "hidden_list", "version": "ed-2027", "files": [{}]}]})
     paths = R.render_all(ctx)
     text = "".join(p.read_text() for p in paths)
     for secret in ("hidden_list", "hidden_two", "ed-2027", "ed-2"):
         assert secret not in text
+    assert "Read open_panel's license for version 2027-07" in text
     assert "| open_panel | 2027-07 | 3 | 1 |" in text
     assert "The 2 withheld sources' listings are recorded privately" in text
 

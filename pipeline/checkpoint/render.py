@@ -151,7 +151,11 @@ def needs_person(ctx) -> dict:
            for s in resolved.get("sources", [])):
         items.append("A tournament list may have a new edition: a person "
                      "decides (it would be withheld in any case).")
+    withheld = {s.id for s in ctx.registry if s.withheld} \
+        if ctx.registry is not None else set()
     for s in resolved.get("sources", []):
+        if s["source"] in withheld:
+            continue                      # named by count only
         if not s.get("unchanged") and s.get("files"):
             items.append(f"Read {s['source']}'s license for version "
                          f"{s['version']}: this command does not compare "

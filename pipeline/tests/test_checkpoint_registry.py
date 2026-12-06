@@ -183,3 +183,10 @@ def test_a_reproduction_reads_the_pin_of_its_day():
     assert src.pin.version == "2"
     assert src.pin_on(R.dt.date(2026, 11, 14)).version == "1"
     assert src.pin_on(R.dt.date(2025, 1, 1)) is None
+
+
+def test_a_withheld_source_never_resolves_automatically():
+    public = _minimal(status="withheld", resolve="pypi")
+    del public["source"][0]["pin"]        # its pins are the overlay's
+    with pytest.raises(R.RegistryError, match="never moves automatically"):
+        R.parse(public)

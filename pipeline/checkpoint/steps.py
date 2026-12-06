@@ -185,6 +185,10 @@ def step_preflight(ctx: Context) -> list[Path]:
         if not root.mounted:
             ctx.log(f"[preflight] warning: archive root `{root.name}` is not "
                     "mounted; its copies go to its pending-copy list")
+    # every later step runs again after this one: the workspace starts
+    # clean, so nothing an earlier run placed or built (another previous
+    # pin's file, an older extraction) is read again
+    clear_workspace(ctx)
     out = ctx.ckpt.path("preflight.json")
     write_json(out, {
         "mode": ctx.mode, "cut": ctx.ckpt.cut,
@@ -195,6 +199,27 @@ def step_preflight(ctx: Context) -> list[Path]:
         "settings": settings(ctx),
     })
     return [out]
+
+
+#: the checkpoint folder's workspace: the code, the placed inputs, and what
+#: the builders write; never an archived input (inputs are placed as clones
+#: or copies, and the links to the OpenList checkout are removed, not
+#: followed)
+WORKSPACE = ("work", "data", "inputs", "private")
+
+
+def clear_workspace(ctx: Context) -> list[str]:
+    cleared = []
+    for name in WORKSPACE:
+        path = ctx.ckpt.dir / name
+        if path.is_symlink():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+        else:
+            continue
+        cleared.append(name)
+    return cleared
 
 
 def settings(ctx: Context) -> dict:
@@ -878,6 +903,28 @@ def kept(ctx: Context, number: int, name: str) -> bool:
     sha256 and its own further check, if it has one, holds."""
     return ctx.ckpt.is_done(number, name) and \
         KEPT_CHECKS.get(name, lambda _ctx: True)(ctx)
+
+
+def resume_plan(ctx: Context, numbers: tuple[int, ...]) -> list[tuple[int, str, str]]:
+    """What a resume would do with each step, by the test `run_steps` uses:
+    kept, or run (again): every step after one that runs, and the
+    assertions on every resume."""
+    out, rerun = [], False
+    for number, name, _fn in STEPS:
+        if number not in numbers:
+            continue
+        if not rerun and number not in ALWAYS_RUN and kept(ctx, number, name):
+            out.append((number, name, "done"))
+            continue
+        rerun = True
+        if number in ALWAYS_RUN and ctx.ckpt.is_done(number, name):
+            state = "done; runs again on every resume"
+        elif ctx.ckpt.marker(number, name).exists():
+            state = "runs again"
+        else:
+            state = "not run"
+        out.append((number, name, state))
+    return out
 
 
 def run_steps(ctx: Context, numbers: tuple[int, ...],
