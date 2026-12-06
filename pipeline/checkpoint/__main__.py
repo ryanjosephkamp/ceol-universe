@@ -1,0 +1,137 @@
+"""The checkpoint command's entry point.
+
+    python3 -m checkpoint run --cut 2027-08-01      a new checkpoint (steps 0 to 11)
+    python3 -m checkpoint reproduce                 steps 4 to 9 on the pinned
+                                                    versions' archived files
+    python3 -m checkpoint archive-sync              copy what an archive root lacks
+    python3 -m checkpoint archive-registry          archive the registry's pinned
+                                                    files that no root holds yet
+    python3 -m checkpoint status --cut 2027-08-01   which steps are done
+
+Settings (each also an option): `CEOL_PRIVATE_REGISTRY` (the private
+registry folder: withheld.toml, archive.toml, maintainer_accounts.toml),
+`CEOL_CHECKPOINTS` (the folder that holds `checkpoint-<cut>/`; else
+`checkpoints` in archive.toml), `CEOL_PREVIOUS_PIN` (the data folder of the
+pin a checkpoint extends), `CEOL_EOL_REPO` (the OpenList checkout), and
+`CEOL_PRIVATE` (the private folder the release build reads).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import os
+import sys
+from pathlib import Path
+
+from . import archive as archive_mod
+from . import registry as registry_mod
+from .layout import Checkpoint, read_json
+from .steps import REPRODUCE, STEPS, Context, StepError, run_steps
+
+#: the folder name of a reproduction, in place of a cut date
+REPRODUCE_NAME = "reproduce"
+
+
+def _env_path(name: str) -> Path | None:
+    value = os.environ.get(name)
+    return Path(value).expanduser() if value else None
+
+
+def _context(args, mode: str, cut: dt.date) -> Context:
+    private_dir = Path(args.private_registry or registry_mod.PRIVATE_REGISTRY)
+    reg = registry_mod.load(private_dir=private_dir)
+    roots, configured = archive_mod.load_config(private_dir)
+    root = Path(args.root).expanduser() if args.root else \
+        (_env_path("CEOL_CHECKPOINTS") or configured)
+    if root is None:
+        raise StepError("no checkpoints folder: give --root, set "
+                        "CEOL_CHECKPOINTS, or name `checkpoints` in archive.toml")
+    ckpt = Checkpoint(root, cut)
+    if mode == "reproduce":
+        ckpt.dir = Path(root) / REPRODUCE_NAME
+    ckpt.dir.mkdir(parents=True, exist_ok=True)
+    from ceol.ingest.common import EOL_REPO
+    previous = Path(args.previous_pin).expanduser() if args.previous_pin \
+        else _env_path("CEOL_PREVIOUS_PIN")
+    private_src = _env_path("CEOL_PRIVATE") or registry_mod.REPO_ROOT / "private"
+    http = None
+    if mode == "run":
+        from .fetch import Http
+        http = Http()
+    return Context(ckpt=ckpt, mode=mode, registry=reg,
+                   previous_pin=previous, private_src=private_src,
+                   eol_repo=EOL_REPO, roots=roots,
+                   pending_dir=private_dir / "pending", http=http)
+
+
+def _steps_arg(value: str | None, default: tuple[int, ...]) -> tuple[int, ...]:
+    if not value:
+        return default
+    return tuple(int(v) for v in value.split(","))
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python3 -m checkpoint")
+    sub = ap.add_subparsers(dest="command", required=True)
+    for name in ("run", "reproduce", "status"):
+        p = sub.add_parser(name)
+        if name != "reproduce":
+            p.add_argument("--cut", required=name == "run",
+                           type=dt.date.fromisoformat)
+        p.add_argument("--root", help="the folder that holds the checkpoint")
+        p.add_argument("--private-registry")
+        p.add_argument("--previous-pin")
+        p.add_argument("--from-step", type=int,
+                       help="run this step and every later one again")
+        p.add_argument("--to-step", type=int)
+        p.add_argument("--steps", help="only these steps, comma-separated")
+    for name in ("archive-sync", "archive-registry"):
+        p = sub.add_parser(name)
+        p.add_argument("--private-registry")
+    args = ap.parse_args(argv)
+
+    try:
+        if args.command in ("archive-sync", "archive-registry"):
+            private_dir = Path(args.private_registry or
+                               registry_mod.PRIVATE_REGISTRY)
+            roots, _ = archive_mod.load_config(private_dir)
+            if args.command == "archive-sync":
+                report = archive_mod.sync(roots, private_dir / "pending")
+            else:
+                from .fetch import Http, archive_registry
+                reg = registry_mod.load(private_dir=private_dir)
+                report = archive_registry(reg, roots, private_dir / "pending",
+                                          Http())
+            for root, item in report.items():
+                print(f"{root}: {item}")
+            return 0
+        if args.command == "status":
+            mode = "reproduce" if args.cut is None else "run"
+            ctx = _context(args, mode, args.cut or dt.date.today())
+            for number, name, _fn in STEPS:
+                if mode == "reproduce" and number not in REPRODUCE:
+                    continue
+                marker = ctx.ckpt.marker(number, name)
+                state = "done" if ctx.ckpt.is_done(number, name) else (
+                    "stale" if marker.exists() else "not run")
+                print(f"{number:2d} {name:12s} {state}")
+            return 0
+        if args.command == "reproduce":
+            ctx = _context(args, "reproduce", dt.date(2026, 11, 14))
+            numbers = _steps_arg(args.steps, REPRODUCE)
+        else:
+            ctx = _context(args, "run", args.cut)
+            numbers = _steps_arg(args.steps, tuple(n for n, _, _ in STEPS))
+        run_steps(ctx, numbers, from_step=args.from_step, to_step=args.to_step)
+        if (ctx.ckpt.path("ASSERT.json")).exists() and args.command == "reproduce":
+            result = read_json(ctx.ckpt.path("ASSERT.json"))
+            print(f"[reproduce] {result.get('summary')}")
+        return 0
+    except (StepError, archive_mod.ArchiveError, registry_mod.RegistryError) as e:
+        print(f"[checkpoint] stopped: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,29 @@
+{
+ "jobs": {
+  "articlesdumprecombine": {
+   "files": {
+    "enwiktionary-20261201-pages-articles.xml.bz2": {
+     "md5": "72b6b5d6be8a8ea7b347f463ef8ed8cc",
+     "sha1": "51545c48a07908584b91a9fafffacb25355f0440",
+     "size": 1701384687,
+     "url": "/enwiktionary/20261201/enwiktionary-20261201-pages-articles.xml.bz2"
+    }
+   },
+   "status": "done",
+   "updated": "2026-12-01 18:33:47"
+  },
+  "pagetitlesdump": {
+   "files": {
+    "enwiktionary-20261201-all-titles-in-ns0.gz": {
+     "md5": "94530a07ad7d7ac84ef67cb6d06a59bf",
+     "sha1": "8aaf5b356534482c8e4a51a47e1c44dd7accc8d3",
+     "size": 31901922,
+     "url": "/enwiktionary/20261201/enwiktionary-20261201-all-titles-in-ns0.gz"
+    }
+   },
+   "status": "done",
+   "updated": "2026-12-01 20:20:40"
+  }
+ },
+ "version": "0.8"
+}

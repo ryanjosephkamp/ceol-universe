@@ -1,0 +1,295 @@
+"""The archive: every pinned download, kept in every archive root.
+
+The roots are listed in the private `archive.toml` (each a name, a path, and
+whether it is required). Every root holds the same tree and a
+`MANIFEST.sha256` in `shasum -a 256` form (`<sha256>  ./<path>`).
+
+- **Adding a file** copies it into every mounted root, re-hashes the copy,
+  and appends its manifest line. A file already there with the same sha256
+  is left as it is; one with a different sha256 stops the step, because an
+  archived input is never replaced.
+- **A root that is not mounted** stops the step if it is required. Otherwise
+  the step warns, carries on with the other roots, and appends what that root
+  lacks to its pending-copy list, `pending/<root>.tsv` in the private
+  registry folder.
+- **Syncing** (`make archive-sync`) copies each pending file from the first
+  required root into the root that lacks it, once that root is mounted,
+  re-hashes the copy against the source root's manifest, and clears the
+  entry.
+
+Nothing here deletes an archived file. The only files it removes are its own
+partial copies.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .layout import sha256_file
+
+MANIFEST = "MANIFEST.sha256"
+
+
+class ArchiveError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Root:
+    name: str
+    path: Path
+    required: bool
+
+    @property
+    def mounted(self) -> bool:
+        return self.path.is_dir()
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One file to archive: its path inside every root, its sha256 and size,
+    and a local copy to read it from."""
+    rel: str
+    sha256: str
+    bytes: int
+    src: Path | None = None
+
+
+def load_config(private_dir: Path) -> tuple[list[Root], Path | None]:
+    """The roots, and the checkpoints folder where `archive.toml` names one."""
+    path = Path(private_dir) / "archive.toml"
+    if not path.exists():
+        raise ArchiveError(f"{path} is absent: the archive roots are set there")
+    with open(path, "rb") as f:
+        data = tomllib.load(f)
+    roots = [Root(name=r["name"], path=Path(r["path"]).expanduser(),
+                  required=bool(r.get("required", False)))
+             for r in data.get("root", [])]
+    if not roots or not any(r.required for r in roots):
+        raise ArchiveError(f"{path}: at least one required root is needed")
+    names = [r.name for r in roots]
+    if len(set(names)) != len(names):
+        raise ArchiveError(f"{path}: a root name is listed twice")
+    checkpoints = data.get("checkpoints")
+    return roots, (Path(checkpoints).expanduser() if checkpoints else None)
+
+
+def _check_rel(rel: str) -> None:
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts or not p.parts:
+        raise ArchiveError(f"{rel!r}: an archive path is relative to the root")
+
+
+def read_manifest(root: Path) -> dict[str, str]:
+    """`./path` -> sha256, from a root's manifest; empty where it has none."""
+    path = root / MANIFEST
+    out: dict[str, str] = {}
+    if not path.exists():
+        return out
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        digest, sep, rel = line.partition("  ")
+        if not sep or len(digest) != 64:
+            raise ArchiveError(f"{path}:{n}: not a shasum line")
+        rel = rel if rel.startswith("./") else "./" + rel
+        if rel in out and out[rel] != digest:
+            raise ArchiveError(f"{path}: {rel} is listed twice with two sha256s")
+        out[rel] = digest
+    return out
+
+
+def _append_manifest(root: Path, rel: str, digest: str) -> None:
+    key = "./" + rel
+    known = read_manifest(root)
+    if key in known:
+        if known[key] != digest:
+            raise ArchiveError(f"{root / MANIFEST}: {key} is already listed "
+                               "with another sha256")
+        return
+    path = root / MANIFEST
+    needs_newline = path.exists() and path.stat().st_size > 0 \
+        and not path.read_bytes().endswith(b"\n")
+    with open(path, "a", encoding="utf-8") as f:
+        if needs_newline:
+            f.write("\n")
+        f.write(f"{digest}  {key}\n")
+
+
+def _copy(src: Path, dest: Path) -> None:
+    """Copy src to dest: an APFS clone where both are on one macOS volume,
+    else a plain copy."""
+    if sys.platform == "darwin" and \
+            os.stat(src).st_dev == os.stat(dest.parent).st_dev:
+        done = subprocess.run(["cp", "-c", str(src), str(dest)],
+                              capture_output=True)
+        if done.returncode == 0:
+            return
+        dest.unlink(missing_ok=True)
+    shutil.copyfile(src, dest)
+
+
+def put(root: Root, entry: Entry, src: Path) -> str:
+    """Put one file into one mounted root. Returns `present` or `copied`."""
+    _check_rel(entry.rel)
+    dest = root.path / entry.rel
+    if dest.exists():
+        got = sha256_file(dest)
+        if got != entry.sha256:
+            raise ArchiveError(f"{root.name}: {entry.rel} is archived with "
+                               f"sha256 {got[:16]}…, not {entry.sha256[:16]}…; "
+                               "an archived input is never replaced")
+        _append_manifest(root.path, entry.rel, entry.sha256)
+        return "present"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name("." + dest.name + ".part")
+    tmp.unlink(missing_ok=True)
+    _copy(src, tmp)
+    got = sha256_file(tmp)
+    if got != entry.sha256 or tmp.stat().st_size != entry.bytes:
+        tmp.unlink()
+        raise ArchiveError(f"{root.name}: the copy of {entry.rel} differs "
+                           f"from its source (sha256 {got[:16]}…); refused")
+    os.replace(tmp, dest)
+    _append_manifest(root.path, entry.rel, entry.sha256)
+    return "copied"
+
+
+# ---------------------------------------------------------------------------
+# The pending-copy lists
+# ---------------------------------------------------------------------------
+
+def pending_path(pending_dir: Path, root: Root) -> Path:
+    return Path(pending_dir) / f"{root.name}.tsv"
+
+
+def read_pending(pending_dir: Path, root: Root) -> list[Entry]:
+    path = pending_path(pending_dir, root)
+    if not path.exists():
+        return []
+    entries = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        rel, digest, size = line.split("\t")
+        entries.append(Entry(rel=rel, sha256=digest, bytes=int(size)))
+    return entries
+
+
+def write_pending(pending_dir: Path, root: Root, entries: list[Entry]) -> None:
+    path = pending_path(pending_dir, root)
+    if not entries:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".part")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(f"# Files the archive root `{root.name}` still lacks: path, "
+                "sha256, bytes. `make archive-sync` copies them once it is "
+                "mounted.\n")
+        for e in sorted(entries, key=lambda e: e.rel):
+            f.write(f"{e.rel}\t{e.sha256}\t{e.bytes}\n")
+    os.replace(tmp, path)
+
+
+def _add_pending(pending_dir: Path, root: Root, new: list[Entry]) -> list[Entry]:
+    current = {e.rel: e for e in read_pending(pending_dir, root)}
+    for e in new:
+        if e.rel in current and current[e.rel].sha256 != e.sha256:
+            raise ArchiveError(f"pending/{root.name}.tsv: {e.rel} is pending "
+                               "with another sha256")
+        current[e.rel] = Entry(rel=e.rel, sha256=e.sha256, bytes=e.bytes)
+    entries = list(current.values())
+    write_pending(pending_dir, root, entries)
+    return entries
+
+
+# ---------------------------------------------------------------------------
+# The two operations
+# ---------------------------------------------------------------------------
+
+def add(roots: list[Root], entries: list[Entry], pending_dir: Path,
+        log=print) -> dict:
+    """Archive `entries` into every root. Returns, per root, what was copied
+    or already present, or what was left pending."""
+    for e in entries:
+        _check_rel(e.rel)
+        if e.src is None:
+            raise ArchiveError(f"{e.rel}: no local copy to archive from")
+        if sha256_file(e.src) != e.sha256:
+            raise ArchiveError(f"{e.src}: its sha256 is not the pinned one")
+    report: dict[str, dict] = {}
+    for root in roots:
+        if not root.mounted:
+            if root.required:
+                raise ArchiveError(f"the required archive root `{root.name}` "
+                                   f"({root.path}) is not there")
+            pending = _add_pending(pending_dir, root, entries)
+            log(f"[archive] warning: `{root.name}` is not mounted; "
+                f"{len(entries)} file(s) added to its pending-copy list "
+                f"({len(pending)} pending in all); run `make archive-sync` "
+                "once it is mounted")
+            report[root.name] = {"mounted": False,
+                                 "pending": sorted(e.rel for e in entries)}
+            continue
+        done = {"copied": [], "present": []}
+        for e in entries:
+            done[put(root, e, e.src)].append(e.rel)
+        report[root.name] = {"mounted": True, **done}
+    return report
+
+
+def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
+    """Copy each root's pending files from the first required root, re-hash
+    each copy against that root's manifest, and clear the list."""
+    source = next(r for r in roots if r.required)
+    if not source.mounted:
+        raise ArchiveError(f"the source root `{source.name}` is not there")
+    manifest = read_manifest(source.path)
+    report: dict[str, dict] = {}
+    for root in roots:
+        if root is source:
+            continue
+        pending = read_pending(pending_dir, root)
+        if not pending:
+            report[root.name] = {"pending": 0}
+            continue
+        if not root.mounted:
+            log(f"[archive-sync] `{root.name}` is not mounted; "
+                f"{len(pending)} file(s) still pending")
+            report[root.name] = {"mounted": False, "pending": len(pending)}
+            continue
+        left = list(pending)
+        copied, present = [], []
+        for e in pending:
+            listed = manifest.get("./" + e.rel)
+            if listed != e.sha256:
+                raise ArchiveError(f"{e.rel}: the pending list's sha256 is not "
+                                   f"the one `{source.name}`'s manifest lists")
+            src = source.path / e.rel
+            (copied if put(root, e, src) == "copied" else present).append(e.rel)
+            left.remove(e)
+            write_pending(pending_dir, root, left)
+        log(f"[archive-sync] `{root.name}`: {len(copied)} copied, "
+            f"{len(present)} already there; each re-hashed against the manifest")
+        report[root.name] = {"mounted": True, "copied": copied,
+                             "present": present, "pending": len(left)}
+    return report
+
+
+def verify(root: Root) -> dict:
+    """Re-hash every file a mounted root's manifest lists."""
+    bad, missing = [], []
+    for rel, digest in read_manifest(root.path).items():
+        path = root.path / rel
+        if not path.exists():
+            missing.append(rel)
+        elif sha256_file(path) != digest:
+            bad.append(rel)
+    return {"root": root.name, "bad": bad, "missing": missing}

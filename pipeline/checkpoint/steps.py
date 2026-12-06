@@ -1,0 +1,597 @@
+"""The checkpoint's steps, 0 to 11 (PLAN §1).
+
+| Step | Does |
+| --- | --- |
+| 0 preflight | free disk, the archive roots, a clean tree, the registry |
+| 1 resolve | each active source's latest version on the cut date |
+| 2 fetch | each resolved file, checked against the provider's checksum |
+| 3 archive | each fetched file into every archive root, re-hashed |
+| 4 derive | every source's derived set, from its archived file |
+| 5 screens | the Wiktionary maturity and maintainer screens |
+| 6 measure | the evidence matrix over the previous pin's rows |
+| 7 history | the listing history: opened and closed listings appended |
+| 8 pin and release | the pin's layers, the release, and the open subset |
+| 9 assert | the release's checks, and the reproduction's hashes |
+| 10 render | the change log draft and REVIEW.md |
+| 11 stop | what needs a person; nothing is published |
+
+Two modes share them. `run --cut DATE` takes a new checkpoint. `reproduce`
+runs steps 4 to 9 on the pinned versions' archived files and the previous
+pin's frozen layers, and step 9 then holds every derived set, layer, and
+release file to the sha256 its record names (the acceptance test).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import archive as archive_mod
+from . import registry as registry_mod
+from .layout import Checkpoint, read_json, sha256_file, write_json
+from .pin_inputs import OWN_LISTS, carry_previous_pin, openlist_stand_in
+from .workspace import Workspace, place
+
+REPO_ROOT = registry_mod.REPO_ROOT
+
+#: free disk a checkpoint needs: the dumps, a workspace's layers, a release
+MIN_FREE_BYTES = 12 * 10**9
+
+#: the census ingests and the file names they read under data/cache/raw/
+CENSUS_RAW = {
+    "web2": {None: "web2"},
+    "web2a": {None: "web2a"},
+    "scowl": {None: "scowl-2020.12.07.tar.gz"},
+    "wiktionary_titles": {None: "all-titles.gz"},
+    "hunspell_en_US": {"dic": "en_US.dic", "aff": "en_US.aff"},
+    "hunspell_en_GB": {"dic": "en_GB.dic", "aff": "en_GB.aff"},
+    "hunspell_en_CA": {"dic": "en_CA.dic", "aff": "en_CA.aff"},
+    "hunspell_en_AU": {"dic": "en_AU.dic", "aff": "en_AU.aff"},
+}
+CENSUS = ("web2", "web2a", "wordfreq", "scowl", "hunspell_en_US",
+          "hunspell_en_GB", "hunspell_en_CA", "hunspell_en_AU",
+          "wiktionary_titles", "wordnet")
+
+#: the derived files step 4 writes under data/cache/derived/
+DERIVED_FILES = tuple(
+    [f"{s}{suffix}" for s in CENSUS for suffix in (".txt", "_plain.txt",
+                                                   ".meta.json")]
+    + ["scowl_tiers_ceol.tsv", "wiktionary_english.txt",
+       "wiktionary_english.meta.json", "wiktionary_english_all.txt",
+       "wiktionary_english_nouns.txt"])
+SPACE_CENSUS_FILES = ("space_census/wiktionary_spaced.jsonl",
+                      "space_census/wiktionary_spaced_rejects.json",
+                      "space_census/wordnet_spaced.jsonl")
+
+#: the pin's layers, the module that builds each, and the record that names
+#: its sha256 (path inside the code, key path)
+LAYERS = (
+    ("universe.parquet", "research.universe.repin",
+     "pipeline/research/universe/repin.json",
+     ("artifacts", "universe_parquet_sha256")),
+    ("universe_v2.parquet", "research.universe_v2.build_universe_v2",
+     "pipeline/research/universe_v2/universe_v2.json",
+     ("artifacts", "universe_v2_parquet_sha256")),
+    ("features.parquet", "research.features.build_features",
+     "pipeline/research/provenance/provenance.json",
+     ("inputs", "features_parquet_sha256")),
+    ("universe_v2_provenance.parquet", "research.provenance.build_provenance",
+     "pipeline/research/provenance/provenance.json", ("artifact", "sha256")),
+    ("eol_valid_model_basis.parquet", "research.provenance.model_basis",
+     "pipeline/research/provenance/model_basis.json", ("artifact", "sha256")),
+)
+EVIDENCE_RECORD = ("pipeline/research/evidence/evidence.json",
+                   ("artifacts", "evidence_parquet_sha256"))
+RELEASES = ("v2.1", "v1.0")
+
+
+class StepError(RuntimeError):
+    pass
+
+
+class NeedsPerson(StepError):
+    """A finding the command stops on for a person (PLAN §8)."""
+
+
+@dataclass
+class Context:
+    ckpt: Checkpoint
+    mode: str                      # "run" or "reproduce"
+    registry: registry_mod.Registry
+    repo: Path = REPO_ROOT
+    previous_pin: Path | None = None
+    private_src: Path | None = None
+    eol_repo: Path | None = None
+    roots: list = field(default_factory=list)
+    pending_dir: Path | None = None
+    http: object | None = None
+    log: object = print
+
+    @property
+    def ws(self) -> Workspace:
+        return Workspace(self.ckpt.dir)
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def _dig(record: dict, keys: tuple[str, ...]):
+    for k in keys:
+        record = record[k]
+    return record
+
+
+def _committed_json(ctx: Context, rel: str) -> dict:
+    commit = read_json(ctx.ckpt.path("preflight.json"))["commit"]
+    return json.loads(_git(ctx.repo, "show", f"{commit}:{rel}"))
+
+
+# ---------------------------------------------------------------------------
+# Step 0
+# ---------------------------------------------------------------------------
+
+def step_preflight(ctx: Context) -> list[Path]:
+    free = shutil.disk_usage(ctx.ckpt.dir.parent).free
+    if free < MIN_FREE_BYTES:
+        raise StepError(f"{free / 1e9:.1f} GB free beside the checkpoint "
+                        f"folder; it needs {MIN_FREE_BYTES / 1e9:.0f} GB")
+    status = _git(ctx.repo, "status", "--porcelain", "--untracked-files=no")
+    if status:
+        raise StepError("the tree has uncommitted changes to tracked files; "
+                        "a checkpoint runs only committed code")
+    if not ctx.registry.private_loaded:
+        raise StepError("the private registry overlay (withheld.toml) is "
+                        "absent: set CEOL_PRIVATE_REGISTRY")
+    roots = {}
+    for root in ctx.roots:
+        if root.required and not root.mounted:
+            raise StepError(f"the archive root `{root.name}` is not there")
+        roots[root.name] = {"mounted": root.mounted, "required": root.required}
+        if not root.mounted:
+            ctx.log(f"[preflight] warning: archive root `{root.name}` is not "
+                    "mounted; its copies go to its pending-copy list")
+    out = ctx.ckpt.path("preflight.json")
+    write_json(out, {
+        "mode": ctx.mode, "cut": ctx.ckpt.cut,
+        "commit": _git(ctx.repo, "rev-parse", "HEAD"),
+        "free_bytes": free, "archive_roots": roots,
+        "sources": sorted(s.id for s in ctx.registry),
+        "python": sys.version.split()[0],
+        **({"previous_pin": str(ctx.previous_pin)} if ctx.previous_pin else {}),
+    })
+    return [out]
+
+
+# ---------------------------------------------------------------------------
+# Steps 1 to 3 (a new cut only)
+# ---------------------------------------------------------------------------
+
+def step_resolve(ctx: Context) -> list[Path]:
+    from .resolve import resolve_all
+    resolved = resolve_all(ctx.registry, ctx.ckpt.cut, ctx.http, log=ctx.log)
+    out = ctx.ckpt.path("resolved.json")
+    write_json(out, resolved)
+    return [out]
+
+
+def step_fetch(ctx: Context) -> list[Path]:
+    from .fetch import fetch_all
+    resolved = read_json(ctx.ckpt.path("resolved.json"))
+    record = fetch_all(resolved, ctx.ckpt.path("raw"), ctx.http,
+                       ctx.registry, ctx.roots, log=ctx.log)
+    out = ctx.ckpt.path("fetch.json")
+    write_json(out, record)
+    return [out]
+
+
+def step_archive(ctx: Context) -> list[Path]:
+    fetched = read_json(ctx.ckpt.path("fetch.json"))
+    entries = []
+    for item in fetched["files"]:
+        if item.get("archived_already"):
+            continue
+        entries.append(archive_mod.Entry(
+            rel=item["archive_path"], sha256=item["sha256"],
+            bytes=item["bytes"], src=ctx.ckpt.dir / item["path"]))
+    report = archive_mod.add(ctx.roots, entries, ctx.pending_dir, log=ctx.log)
+    lines = sorted(f"{e.sha256}  ./{e.rel}" for e in entries)
+    out = ctx.ckpt.path("ARCHIVE.sha256")
+    out.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    rep = ctx.ckpt.path("archive.json")
+    write_json(rep, report)
+    return [out, rep]
+
+
+# ---------------------------------------------------------------------------
+# Where each pinned file is
+# ---------------------------------------------------------------------------
+
+def pinned_files(ctx: Context) -> dict[str, dict]:
+    """Each source's files at the version this run reads: the fetched copy
+    (a new cut) or the archived copy (a reproduction), with the pin's sha256
+    and retrieved date."""
+    out: dict[str, dict] = {}
+    if ctx.mode == "run":
+        fetched = read_json(ctx.ckpt.path("fetch.json"))
+        for item in fetched["files"]:
+            entry = out.setdefault(item["source"], {
+                "version": item["version"], "retrieved": item["retrieved"],
+                "url": item.get("url"), "files": {}})
+            entry["files"][item.get("role") or item["name"]] = {
+                "path": str(ctx.ckpt.dir / item["path"])
+                if not item.get("archived_already")
+                else str(_archived(ctx, item["archive_path"])),
+                "sha256": item["sha256"], "name": item["name"]}
+        return out
+    for source in ctx.registry:
+        pin = source.pin
+        if pin is None:
+            continue
+        files = {}
+        for f in pin.files:
+            if f.archive_path is None:
+                continue
+            files[f.role or f.name] = {"path": str(_archived(ctx, f.archive_path)),
+                                       "sha256": f.sha256, "name": f.name}
+        out[source.id] = {"version": pin.version,
+                          "retrieved": pin.retrieved.isoformat(),
+                          "url": source.url, "files": files,
+                          "derived_sha256": pin.derived_sha256}
+    return out
+
+
+def _archived(ctx: Context, rel: str) -> Path:
+    for root in ctx.roots:
+        if root.mounted and (root.path / rel).exists():
+            return root.path / rel
+    raise StepError(f"{rel} is in no mounted archive root")
+
+
+# ---------------------------------------------------------------------------
+# Step 4
+# ---------------------------------------------------------------------------
+
+def _prepare_workspace(ctx: Context) -> Workspace:
+    ws = ctx.ws
+    commit = read_json(ctx.ckpt.path("preflight.json"))["commit"]
+    ws.extract(ctx.repo, commit)
+    if not ws.private.exists():
+        ws.copy_private(ctx.private_src)
+    return ws
+
+
+def step_derive(ctx: Context) -> list[Path]:
+    from ceol.ingest.census_sources import PINS
+    from ceol.ingest.evidence_sources import EOL_DERIVED_PINS
+
+    ws = _prepare_workspace(ctx)
+    files = pinned_files(ctx)
+    raw = ws.data / "cache" / "raw"
+    derived = ws.data / "cache" / "derived"
+    # the census ingests' raw files, under the names they read
+    pins_override = {}
+    for sid, names in CENSUS_RAW.items():
+        src = files[sid]["files"]
+        for role, name in names.items():
+            key = role if role else next(iter(src))
+            place(Path(src[key]["path"]), raw / name, src[key]["sha256"])
+        main = src["dic"] if "dic" in src else next(iter(src.values()))
+        url = PINS[sid][0] if ctx.mode == "reproduce" else files[sid]["url"]
+        pins_override[sid] = (url, main["sha256"], None)
+    # nltk's WordNet, from the archived zip, for the ingest and the space census
+    wn = next(iter(files["wordnet"]["files"].values()))
+    for home in (ws.inputs / "nltk_data", ws.inputs / "home" / "nltk_data"):
+        place(Path(wn["path"]), home / "corpora" / "wordnet.zip", wn["sha256"])
+    # the OpenList stand-in, with this checkpoint's own derived word lists
+    lists_dir = openlist_stand_in(ctx.eol_repo, ws.inputs / "english-openlist")
+    lists = {}
+    for sid in OWN_LISTS:
+        src = next(iter(files[sid]["files"].values()))
+        expect = files[sid].get("derived_sha256") or EOL_DERIVED_PINS[sid][0]
+        lists[sid] = {"raw": src["path"], "out": str(lists_dir / f"{sid}.txt"),
+                      "derived_sha256": expect if ctx.mode == "reproduce" else None}
+    wk = next(iter(files["wiktionary_english"]["files"].values()))
+    plan = {
+        "retrieved": {sid: files[sid]["retrieved"] for sid in CENSUS
+                      if sid in files} | {
+            "wiktionary_english": files["wiktionary_english"]["retrieved"]},
+        "pins": pins_override,
+        "wordfreq_version": files["wordfreq"]["version"],
+        "lists": lists,
+        "census": list(CENSUS),
+        "scowl_tiers": True,
+        "wiktionary": {"dump": wk["path"], "pin": wk["sha256"],
+                       "out": str(derived),
+                       **({"url": files["wiktionary_english"]["url"]}
+                          if ctx.mode == "run" else {})},
+    }
+    plan_path = ctx.ckpt.path("derive_plan.json")
+    write_json(plan_path, plan)
+    # the space census (the archived C-015 scripts) runs beside the census:
+    # each streams its own copy of the dump, which it deletes when done
+    space = _start_space_census(ctx, ws, Path(wk["path"]), wk["sha256"])
+    result = ctx.ckpt.path("derive.json")
+    try:
+        ws.run("04-derive", "checkpoint.derive", "--plan", str(plan_path),
+               "--result", str(result))
+    finally:
+        failures = _wait_space_census(space)
+    if failures:
+        raise StepError("the space census failed: " + "; ".join(failures))
+    outputs = [derived / name for name in DERIVED_FILES]
+    outputs += [ws.data / "cache" / rel for rel in SPACE_CENSUS_FILES]
+    outputs += [derived / "wiktionary_english_spaced.txt",
+                derived / "wiktionary_english_pages.tsv", result]
+    outputs += [lists_dir / f"{sid}.txt" for sid in OWN_LISTS]
+    missing = [str(p) for p in outputs if not p.exists()]
+    if missing:
+        raise StepError(f"step 4 did not write {missing}")
+    return outputs
+
+
+def _start_space_census(ctx: Context, ws: Workspace, dump: Path, sha: str):
+    """Start the archived space-census scripts (reference/research/
+    space_census/) in the workspace."""
+    ref = ws.work / "reference"
+    cache = ref / ".cache"
+    if not cache.exists():
+        cache.symlink_to(ws.data / "cache")
+    # the stream reads this name and deletes it when done: a clone, never
+    # the archived file
+    place(dump, ws.data / "cache" / "raw" /
+          "enwiktionary-20260804-pages-articles.xml.bz2", sha)
+    env = ws.env({"PYTHONPATH": f"{ref}:{ws.pipeline}",
+                  "HOME": str(ws.inputs / "home"),
+                  "NLTK_DATA": str(ws.inputs / "home" / "nltk_data")})
+    ws.logs.mkdir(parents=True, exist_ok=True)
+    procs = []
+    for name in ("run_wordnet_census", "run_wiktionary_stream"):
+        log = open(ws.logs / f"04-space-{name}.log", "w", encoding="utf-8")
+        procs.append((name, log, subprocess.Popen(
+            [sys.executable, "-m", f"research.space_census.{name}"],
+            cwd=ref, env=env, stdout=log, stderr=subprocess.STDOUT)))
+    return procs
+
+
+def _wait_space_census(procs) -> list[str]:
+    failures = []
+    for name, log, proc in procs:
+        code = proc.wait()
+        log.close()
+        if code != 0:
+            failures.append(f"{name} exited {code} (see {log.name})")
+    return failures
+
+
+# ---------------------------------------------------------------------------
+# Step 6
+# ---------------------------------------------------------------------------
+
+def step_measure(ctx: Context) -> list[Path]:
+    ws = _prepare_workspace(ctx)
+    if ctx.previous_pin is None:
+        raise StepError("the previous pin's data folder is needed "
+                        "(--previous-pin or CEOL_PREVIOUS_PIN)")
+    carried = carry_previous_pin(ctx.previous_pin, ws.data)
+    # the rows: the previous pin's
+    place(ctx.previous_pin / "universe.parquet", ws.data / "universe.parquet")
+    ws.run("06-evidence", "research.evidence.build_evidence")
+    out = ws.data / "evidence.parquet"
+    rows = ctx.ckpt.path("measure.json")
+    write_json(rows, {"carried": carried,
+                      "universe_sha256": sha256_file(ws.data / "universe.parquet"),
+                      "evidence_sha256": sha256_file(out)})
+    return [out, rows]
+
+
+# ---------------------------------------------------------------------------
+# Step 7
+# ---------------------------------------------------------------------------
+
+def step_history(ctx: Context) -> list[Path]:
+    from .history import checkpoint_history
+    ws = ctx.ws
+    return checkpoint_history(ctx, ws)
+
+
+# ---------------------------------------------------------------------------
+# Step 8
+# ---------------------------------------------------------------------------
+
+def step_pin_release(ctx: Context) -> list[Path]:
+    ws = _prepare_workspace(ctx)
+    measured = read_json(ctx.ckpt.path("measure.json"))
+    outputs = []
+    for name, module, _rec, _key in LAYERS:
+        ws.run(f"08-{module.rsplit('.', 1)[-1]}", module)
+        outputs.append(ws.data / name)
+        if name == "universe.parquet":
+            got = sha256_file(ws.data / name)
+            if got != measured["universe_sha256"]:
+                raise StepError("the rebuilt rows differ from the rows step 6 "
+                                "measured; step 6 must run again on them")
+    for version in RELEASES:
+        ws.run(f"08-release-{version}", "research.release.build_release",
+               "--version", version)
+        rel = ws.data / "release" / f"ceol-universe-{version}"
+        outputs += sorted(p for p in rel.iterdir() if p.is_file())
+    open_dir = ctx.ckpt.path("release", "open")
+    if open_dir.exists():
+        shutil.rmtree(open_dir)
+    ws.run("08-open-subset", "research.release.open_subset",
+           "--out", str(open_dir))
+    outputs += sorted(p for p in open_dir.rglob("*") if p.is_file())
+    return outputs
+
+
+# ---------------------------------------------------------------------------
+# Step 9
+# ---------------------------------------------------------------------------
+
+def _compare(name: str, path: Path, expected: str | None) -> dict:
+    if expected is None:
+        return {"name": name, "status": "no record"}
+    if not path.exists():
+        return {"name": name, "status": "absent", "expected": expected}
+    got = sha256_file(path)
+    return {"name": name, "status": "match" if got == expected else "DIFFERS",
+            "sha256": got, "expected": expected}
+
+
+def reproduction_checks(ctx: Context) -> list[dict]:
+    """Every rebuilt file against the sha256 its record names."""
+    ws = ctx.ws
+    checks = []
+    prev = ctx.previous_pin
+    derived = ws.data / "cache" / "derived"
+    for name in DERIVED_FILES:
+        old = prev / "cache" / "derived" / name
+        checks.append(_compare(f"derived/{name}", derived / name,
+                               sha256_file(old) if old.exists() else None))
+    for rel in SPACE_CENSUS_FILES:
+        old = prev / "cache" / rel
+        checks.append(_compare(rel, ws.data / "cache" / rel,
+                               sha256_file(old) if old.exists() else None))
+    from ceol.ingest.evidence_sources import EOL_DERIVED_PINS
+    lists_dir = ws.inputs / "english-openlist" / ".cache" / "sources" / "derived"
+    for sid in OWN_LISTS:
+        checks.append(_compare(f"lists/{sid}.txt", lists_dir / f"{sid}.txt",
+                               EOL_DERIVED_PINS[sid][0]))
+    rec, keys = EVIDENCE_RECORD
+    checks.append(_compare("evidence.parquet", ws.data / "evidence.parquet",
+                           _dig(_committed_json(ctx, rec), keys)))
+    for name, _module, rec, keys in LAYERS:
+        checks.append(_compare(name, ws.data / name,
+                               _dig(_committed_json(ctx, rec), keys)))
+    for version in RELEASES:
+        record = _committed_json(
+            ctx, f"pipeline/research/release/release_{version}.json")
+        rel = ws.data / "release" / f"ceol-universe-{version}"
+        for f in record["files"]:
+            checks.append(_compare(f"release {version}/{f['path']}",
+                                   rel / f["path"], f["sha256"]))
+        for d in record.get("documents", []):
+            checks.append(_compare(f"release {version}/{d['path']}",
+                                   rel / d["path"], d["sha256"]))
+    record = _committed_json(ctx, "pipeline/research/release/open_subset_v1.0.json")
+    open_dir = ctx.ckpt.path("release", "open")
+    for c in record["configs"]:
+        checks.append(_compare(f"open/{c['path']}", open_dir / c["path"],
+                               c["sha256"]))
+    for name, doc in record["documents"].items():
+        checks.append(_compare(f"open/{name}", open_dir / name, doc["sha256"]))
+    return checks
+
+
+def record_differences(ctx: Context) -> list[dict]:
+    """The records the builds wrote beside their code, against the committed
+    ones: byte-equal, or the top-level keys that differ."""
+    commit = read_json(ctx.ckpt.path("preflight.json"))["commit"]
+    out = []
+    for path in sorted((ctx.ws.work / "pipeline" / "research").rglob("*.json")):
+        rel = path.relative_to(ctx.ws.work).as_posix()
+        try:
+            committed = _git(ctx.repo, "show", f"{commit}:{rel}")
+        except subprocess.CalledProcessError:
+            out.append({"record": rel, "status": "new"})
+            continue
+        now = path.read_text(encoding="utf-8")
+        if now.strip() == committed.strip():
+            continue
+        try:
+            a, b = json.loads(committed), json.loads(now)
+            keys = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+        except (json.JSONDecodeError, AttributeError):
+            keys = ["(not a JSON object)"]
+        out.append({"record": rel, "status": "differs", "keys": keys})
+    return out
+
+
+def step_assert(ctx: Context) -> list[Path]:
+    result: dict = {"mode": ctx.mode}
+    if ctx.mode == "reproduce":
+        checks = reproduction_checks(ctx)
+        result["checks"] = checks
+        result["records"] = record_differences(ctx)
+        bad = [c for c in checks if c["status"] != "match"]
+        result["reproduced"] = not bad
+        result["summary"] = {s: sum(c["status"] == s for c in checks)
+                             for s in sorted({c["status"] for c in checks})}
+    out = ctx.ckpt.path("ASSERT.json")
+    write_json(out, result)
+    if ctx.mode == "reproduce" and not result["reproduced"]:
+        names = ", ".join(c["name"] for c in checks if c["status"] != "match")
+        raise StepError(f"the reproduction differs: {names} (ASSERT.json)")
+    return [out]
+
+
+# ---------------------------------------------------------------------------
+# Steps 5, 10, 11
+# ---------------------------------------------------------------------------
+
+def step_screens(ctx: Context) -> list[Path]:
+    from .screens import checkpoint_screens
+    return checkpoint_screens(ctx)
+
+
+def step_render(ctx: Context) -> list[Path]:
+    from .render import render_all
+    return render_all(ctx)
+
+
+def step_stop(ctx: Context) -> list[Path]:
+    from .render import needs_person
+    out = ctx.ckpt.path("NEEDS_PERSON.json")
+    write_json(out, needs_person(ctx))
+    ctx.log(f"[stop] nothing published; {ctx.ckpt.path('REVIEW.md')} lists "
+            "what needs a person")
+    return [out]
+
+
+STEPS = (
+    (0, "preflight", step_preflight),
+    (1, "resolve", step_resolve),
+    (2, "fetch", step_fetch),
+    (3, "archive", step_archive),
+    (4, "derive", step_derive),
+    (5, "screens", step_screens),
+    (6, "measure", step_measure),
+    (7, "history", step_history),
+    (8, "pin-release", step_pin_release),
+    (9, "assert", step_assert),
+    (10, "render", step_render),
+    (11, "stop", step_stop),
+)
+#: the steps a reproduction runs
+REPRODUCE = (0, 4, 6, 7, 8, 9, 10)
+
+
+def run_steps(ctx: Context, numbers: tuple[int, ...],
+              from_step: int | None = None, to_step: int | None = None) -> None:
+    if from_step is not None:
+        removed = ctx.ckpt.clear_from(from_step)
+        if removed:
+            ctx.log(f"[checkpoint] cleared {', '.join(removed)}")
+    rerun = False
+    for number, name, fn in STEPS:
+        if number not in numbers:
+            continue
+        if to_step is not None and number > to_step:
+            break
+        if not rerun and ctx.ckpt.is_done(number, name):
+            ctx.log(f"[checkpoint] step {number} ({name}): done, kept")
+            continue
+        rerun = True
+        ctx.log(f"[checkpoint] step {number} ({name}): running "
+                f"({dt.datetime.now().strftime('%H:%M:%S')})")
+        outputs = fn(ctx)
+        ctx.ckpt.mark_done(number, name, outputs)
+        ctx.log(f"[checkpoint] step {number} ({name}): done "
+                f"({dt.datetime.now().strftime('%H:%M:%S')})")
