@@ -245,12 +245,14 @@ def _api(http, **params) -> dict:
 
 
 def contributed_pages(http, account: str) -> set[int]:
-    """The namespace-0 page ids an account edited."""
+    """The page ids an account edited, in every namespace: the API files a
+    contribution under the page's namespace now, and a page moved out of
+    namespace 0 since the dump keeps its id."""
     ids: set[int] = set()
     cont: dict = {}
     while True:
         data = _api(http, action="query", list="usercontribs", ucuser=account,
-                    ucnamespace="0", uclimit="500", ucprop="ids", **cont)
+                    uclimit="500", ucprop="ids", **cont)
         if "usercontribs" not in data["query"]:
             raise ScreenError("the API's answer holds no contribution list; "
                               "the maintainer screen cannot be trusted")
@@ -258,8 +260,8 @@ def contributed_pages(http, account: str) -> set[int]:
         if "continue" not in data:
             if not ids:
                 raise ScreenError("an account in the maintainer file has no "
-                                  "namespace-0 edits by the API's answer; a "
-                                  "person checks the account name")
+                                  "edits by the API's answer; a person checks "
+                                  "the account name")
             return ids
         cont = {"uccontinue": data["continue"]["uccontinue"]}
 

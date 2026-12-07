@@ -130,6 +130,10 @@ class Workspace:
             "CEOL_PRIVATE": str(self.private),
             "CEOL_INPUTS": str(self.inputs),
         })
+        stamp = self.work / ".commit"
+        if stamp.exists():
+            # the release records name the commit this code was extracted from
+            env["CEOL_BUILD_COMMIT"] = stamp.read_text().strip()
         nltk = self.inputs / "nltk_data"
         if nltk.exists():
             env["NLTK_DATA"] = str(nltk)

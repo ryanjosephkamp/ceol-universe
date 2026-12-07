@@ -423,3 +423,23 @@ def test_a_file_export_newer_than_the_last_run_is_read_when_the_runs_ended():
     # an export of the last run's own month is not newer: the run is read
     got = V.resolve_wikimedia(src, dt.date(2026, 10, 31), SavedPages(pages))
     assert got["version"] == "20260801"
+
+
+@pytest.mark.parametrize("missing, version", [
+    (f"{WM}/", "2026-11-01"),             # no legacy index: the export
+    (f"{FE}/", "20260801"),               # no export index: the run
+])
+def test_an_index_that_is_not_there_leaves_the_other_kind(missing, version):
+    import io
+    import urllib.error
+
+    class Gone(SavedPages):
+        def get_text(self, url):
+            if url == missing:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())
+            return super().get_text(url)
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 11, 30),
+                              Gone(_ended_run_pages("20260801 20261101")))
+    assert got["version"] == version

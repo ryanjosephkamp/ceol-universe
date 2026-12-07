@@ -78,12 +78,23 @@ def wikimedia_runs(index_html: str) -> list[str]:
     return sorted(set(re.findall(r'href="(\d{8})/"', index_html)))
 
 
+def _index(http, url: str) -> str:
+    """An index page; one that is not there (404) lists nothing, so the other
+    kind of dump can still resolve. Any other error stops."""
+    try:
+        return http.get_text(url)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        return ""
+
+
 def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") -> dict:
     dump_file = source.extra.get("dump_file")
     task = WIKIMEDIA_TASKS.get(dump_file)
     if task is None:
         raise ResolveError(f"{source.id}: no dumpstatus entry for {dump_file!r}")
-    runs = [r for r in wikimedia_runs(http.get_text(f"{WIKIMEDIA}/{wiki}/"))
+    runs = [r for r in wikimedia_runs(_index(http, f"{WIKIMEDIA}/{wiki}/"))
             if dt.date(int(r[:4]), int(r[4:6]), int(r[6:])) <= cut]
     legacy = None
     for run in reversed(runs):
@@ -115,7 +126,7 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
         # its date exists (the runs may have ended)
         since = legacy["version"] if legacy else ""
         days = [d for d in file_export_dates(
-                    http.get_text(f"{FILE_EXPORT}/{wiki}/"))
+                    _index(http, f"{FILE_EXPORT}/{wiki}/"))
                 if dt.date.fromisoformat(d) <= cut and d.replace("-", "") > since]
         for day in reversed(days):
             try:

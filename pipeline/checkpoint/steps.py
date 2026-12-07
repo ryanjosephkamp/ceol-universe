@@ -248,6 +248,16 @@ def check_apart(ctx: Context) -> None:
         if within(ctx.ckpt.dir, root.path):
             raise StepError(f"the checkpoint folder lies inside the archive "
                             f"root `{root.name}`")
+        # a link inside a root that leads into the checkpoint folder would
+        # put archived files where the steps remove folders
+        if root.mounted:
+            for folder, dirs, files in os.walk(root.path, followlinks=False):
+                for name in dirs + files:
+                    entry = Path(folder) / name
+                    if entry.is_symlink() and within(entry, ctx.ckpt.dir):
+                        raise StepError(f"a link inside the archive root "
+                                        f"`{root.name}` leads into the "
+                                        "checkpoint folder")
 
 
 def clear_workspace(ctx: Context) -> list[str]:
@@ -683,11 +693,19 @@ def published_strings(ctx: Context, derived: Path) -> set[str]:
 
 
 def candidates(ctx: Context, ws: Workspace) -> set[str]:
-    """The strings a published source lists now, that it did not list at
-    the previous pin, and that no row holds."""
+    """The strings a published source lists now, that no published source
+    (the frozen ENABLE list among them) listed at the previous pin, and that
+    no row holds."""
     import pyarrow.parquet as pq
+    from .screens import read_set
     now = published_strings(ctx, ws.data / "cache" / "derived")
     before = published_strings(ctx, Path(ctx.previous_pin) / "cache" / "derived")
+    # the OpenList's frozen ENABLE list, which step 4 derives, listed then too
+    enable = ws.inputs / "english-openlist" / ".cache" / "sources" / \
+        "derived" / "enable1.txt"
+    if not enable.exists():
+        raise StepError("step 4's ENABLE list is not in the workspace")
+    before |= read_set(enable)
     rows = set()
     for name in ("universe.parquet", "universe_v2.parquet"):
         path = Path(ctx.previous_pin) / name
@@ -703,6 +721,14 @@ def candidates(ctx: Context, ws: Workspace) -> set[str]:
 def step_history(ctx: Context) -> list[Path]:
     from .history import checkpoint_history
     ws = ctx.ws
+    # the OpenList membership and the spaced listings come from the previous
+    # pin's universe_v2, held to the sha256 its committed record names
+    name, _module, rec, keys = next(l for l in LAYERS
+                                    if l[0] == "universe_v2.parquet")
+    expected = _dig(_committed_json(ctx, rec), keys)
+    if sha256_file(Path(ctx.previous_pin) / name) != expected:
+        raise StepError("the previous pin's universe_v2.parquet is not the one "
+                        "the committed record names")
     return checkpoint_history(ctx, ws)
 
 

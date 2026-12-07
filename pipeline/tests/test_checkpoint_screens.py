@@ -250,7 +250,7 @@ def test_a_history_the_api_cannot_give_whole_stops_the_screen(pages, message):
 
 @pytest.mark.parametrize("answer, message", [
     ({"query": {}}, "no contribution list"),
-    ({"query": {"usercontribs": []}}, "no namespace-0 edits"),
+    ({"query": {"usercontribs": []}}, "has no edits"),
 ])
 def test_an_answer_without_contributions_stops_the_screen(answer, message):
     class Api:
@@ -282,3 +282,17 @@ def test_an_earlier_dump_s_extraction_records_its_pin_s_retrieval_date():
     with _retrieved_on(dt.date(2026, 3, 2)):
         assert common.RETRIEVED["wiktionary_english"] == "2026-03-02"
     assert common.RETRIEVED == before
+
+
+def test_contributions_are_asked_in_every_namespace():
+    # a page moved out of namespace 0 since the dump is filed under its
+    # namespace now; asking for namespace 0 only would miss it
+    class Api:
+        asked: list[str] = []
+
+        def get_text(self, url):
+            self.asked.append(url)
+            return json.dumps({"query": {"usercontribs": [{"pageid": 7}]}})
+    api = Api()
+    assert S.contributed_pages(api, "someone") == {7}
+    assert all("ucnamespace" not in url for url in api.asked)

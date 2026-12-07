@@ -42,6 +42,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -1131,6 +1132,12 @@ def code_identity(repo: Path = REPO) -> dict:
     """The commit of the code that builds a version, and whether the
     pipeline's tracked files differ from it (docs/UPKEEP.md §6: each
     release records the code's commit)."""
+    exported = os.environ.get("CEOL_BUILD_COMMIT")
+    if exported:
+        # code extracted from a commit (`git archive`, a checkpoint's
+        # workspace): that commit, with nothing changed
+        return {"commit": exported, "tracked_files_changed": False}
+
     def git(*args: str) -> str:
         return subprocess.run(["git", "-C", str(repo), *args], check=True,
                               capture_output=True, text=True).stdout.strip()

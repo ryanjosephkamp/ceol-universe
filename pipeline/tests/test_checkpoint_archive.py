@@ -761,3 +761,98 @@ def test_a_source_at_a_new_version_stops_a_new_cut(tmp_path):
     ctx = S.Context(ckpt=ck, mode="run", log=lambda *_: None,
                     registry=Registry(sources={"panel": src}, private_loaded=True))
     assert S.version_changes(ctx) == {"panel": {"before": "1", "now": "2"}}
+
+
+def test_a_link_in_an_archive_root_into_the_checkpoint_folder_is_refused(tmp_path):
+    import datetime as dt
+    from checkpoint import steps as S
+    ck = Checkpoint(tmp_path / "ckpts", dt.date(2027, 8, 1))
+    (ck.dir / "release" / "open").mkdir(parents=True)
+    root = A.Root("mac", tmp_path / "pins", required=True)
+    _init(root)
+    (root.path / "older").symlink_to(ck.dir / "release" / "open")
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                    roots=[root], repo=tmp_path / "repo")
+    with pytest.raises(S.StepError, match="leads into the checkpoint folder"):
+        S.check_apart(ctx)
+
+
+def test_step_7_reads_the_previous_universe_only_at_its_committed_sha256(
+        tmp_path, monkeypatch):
+    import datetime as dt
+    from checkpoint import steps as S
+    pin = tmp_path / "pin"
+    pin.mkdir()
+    (pin / "universe_v2.parquet").write_bytes(b"another universe\n")
+    monkeypatch.setattr(S, "_committed_json", lambda ctx, rel: {
+        "artifacts": {"universe_v2_parquet_sha256": "0" * 64}})
+    ck = Checkpoint(tmp_path / "ckpts", dt.date(2027, 8, 1))
+    ctx = S.Context(ckpt=ck, mode="reproduce", registry=None,
+                    log=lambda *_: None, previous_pin=pin)
+    with pytest.raises(S.StepError, match="universe_v2.parquet"):
+        S.step_history(ctx)
+
+
+def test_a_release_built_in_a_workspace_names_its_commit(tmp_path, monkeypatch):
+    from checkpoint.workspace import Workspace
+    from research.release import build_release
+    ws = Workspace(tmp_path)
+    ws.work.mkdir(parents=True)
+    (ws.work / ".commit").write_text("abc123\n")
+    assert ws.env()["CEOL_BUILD_COMMIT"] == "abc123"
+    monkeypatch.setenv("CEOL_BUILD_COMMIT", "abc123")
+    assert build_release.code_identity(tmp_path) == {
+        "commit": "abc123", "tracked_files_changed": False}
+
+
+def test_a_new_version_with_equal_sets_stops_step_6(tmp_path, monkeypatch):
+    import datetime as dt
+    import json
+    from checkpoint import steps as S
+    from checkpoint.registry import Pin, Registry, Source
+    from checkpoint.workspace import Workspace
+    src = Source(id="panel", name="panel", kind="panel", family="panel",
+                 status="active", cadence="yearly", resolve="pypi",
+                 license="x", pins=[Pin(version="1", retrieved=dt.date(2026, 8, 1))])
+    ck = Checkpoint(tmp_path / "ckpts", dt.date(2027, 8, 1))
+    ck.dir.mkdir(parents=True)
+    ck.path("resolved.json").write_text(json.dumps({"sources": [
+        {"source": "panel", "version": "2", "unchanged": False}]}))
+    gb = tmp_path / "gb.parquet"
+    gb.write_bytes(b"aggregate\n")
+    monkeypatch.setattr(S, "_prepare_workspace", lambda ctx: Workspace(ck.dir))
+    monkeypatch.setattr(S, "carry_previous_pin", lambda prev, data: [])
+    monkeypatch.setattr(S, "carried_aggregate",
+                        lambda ctx, ws: (gb, hashlib.sha256(b"aggregate\n").hexdigest()))
+    monkeypatch.setattr(S, "set_changes", lambda derived, previous: {})
+    monkeypatch.setattr(S, "candidates", lambda ctx, ws: set())
+    ctx = S.Context(ckpt=ck, mode="run", log=lambda *_: None,
+                    previous_pin=tmp_path / "pin",
+                    registry=Registry(sources={"panel": src}, private_loaded=True))
+    with pytest.raises(S.NeedsPerson, match="1 source"):
+        S.step_measure(ctx)
+    assert json.loads(ck.path("changes.json").read_text())["versions"] == {
+        "panel": {"before": "1", "now": "2"}}
+
+
+def test_a_string_the_frozen_enable_list_held_is_not_a_new_candidate(
+        tmp_path, monkeypatch):
+    import datetime as dt
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from checkpoint import steps as S
+    from checkpoint.workspace import Workspace
+    ck = Checkpoint(tmp_path / "ckpts", dt.date(2027, 8, 1))
+    ws = Workspace(ck.dir)
+    enable = ws.inputs / "english-openlist" / ".cache" / "sources" / "derived"
+    enable.mkdir(parents=True)
+    (enable / "enable1.txt").write_text("zyzzyva\n")
+    pin = tmp_path / "pin"
+    pin.mkdir()
+    pq.write_table(pa.table({"word": ["apple"]}), pin / "universe.parquet")
+    now_dir = ws.data / "cache" / "derived"
+    monkeypatch.setattr(S, "published_strings", lambda ctx, derived: (
+        {"apple", "zyzzyva", "newword"} if derived == now_dir else {"apple"}))
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                    previous_pin=pin)
+    assert S.candidates(ctx, ws) == {"newword"}
