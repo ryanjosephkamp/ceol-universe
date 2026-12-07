@@ -85,7 +85,7 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
         raise ResolveError(f"{source.id}: no dumpstatus entry for {dump_file!r}")
     runs = [r for r in wikimedia_runs(http.get_text(f"{WIKIMEDIA}/{wiki}/"))
             if dt.date(int(r[:4]), int(r[4:6]), int(r[6:])) <= cut]
-    export_note = ""
+    legacy = None
     for run in reversed(runs):
         status = json.loads(http.get_text(f"{WIKIMEDIA}/{wiki}/{run}/dumpstatus.json"))
         entry = status.get("jobs", {}).get(task)
@@ -97,25 +97,34 @@ def resolve_wikimedia(source, cut: dt.date, http, wiki: str = "enwiktionary") ->
             continue                      # a run in progress may list it later
         if entry is None or entry.get("status") != "done" or \
                 name not in entry.get("files", {}):
-            # a finished run without the file (its dump failed or was
-            # skipped, or the format has ended there): that month's export
-            if dump_file == "pages-articles.xml.bz2":
-                try:
-                    return resolve_file_export(source, run, cut, http, wiki)
-                except ResolveError as e:
-                    # no export complete by the cut: an older run's dump is
-                    # the latest version on the cut date
-                    export_note = export_note or f" ({e})"
-            continue
+            continue                      # finished without the file
         f = entry["files"][name]
         updated = dt.date.fromisoformat(entry["updated"][:10])
         if updated > cut:
             continue                      # finished after the cut
-        return _resolved(
+        legacy = _resolved(
             source, run, updated,
             [{"name": name, "url": WIKIMEDIA + f["url"], "bytes": f["size"],
               "provider_checksum": f"sha1:{f['sha1']}"}],
             archive_dir=f"wiktionary/{wiki}-{run}", input_kind="pages_articles")
+        break
+    export_note = ""
+    if dump_file == "pages-articles.xml.bz2":
+        # a File Export complete by the cut and newer than the newest
+        # pages-articles run is the latest version, whether or not a run of
+        # its date exists (the runs may have ended)
+        since = legacy["version"] if legacy else ""
+        days = [d for d in file_export_dates(
+                    http.get_text(f"{FILE_EXPORT}/{wiki}/"))
+                if dt.date.fromisoformat(d) <= cut and d.replace("-", "") > since]
+        for day in reversed(days):
+            try:
+                return resolve_file_export(source, day.replace("-", ""), cut,
+                                           http, wiki)
+            except ResolveError as e:
+                export_note = export_note or f" ({e})"
+    if legacy is not None:
+        return legacy
     raise ResolveError(f"{source.id}: no finished run on or before {cut}"
                        + export_note)
 
@@ -140,8 +149,7 @@ def resolve_file_export(source, run: str, cut: dt.date, http,
     SHA256SUMS exists."""
     day = f"{run[:4]}-{run[4:6]}-{run[6:]}"
     if day not in file_export_dates(http.get_text(f"{FILE_EXPORT}/{wiki}/")):
-        raise ResolveError(f"{source.id}: run {run} has no pages-articles and "
-                           f"no File Export of {day}")
+        raise ResolveError(f"{source.id}: no File Export of {day}")
     base = f"{FILE_EXPORT}/{wiki}/{day}/xml/bzip2/"
     try:
         listing = http.get_text(base)
@@ -170,9 +178,9 @@ def resolve_file_export(source, run: str, cut: dt.date, http,
     return _resolved(source, day, dt.date.fromisoformat(day), files,
                      archive_dir=f"wiktionary/{wiki}-file-export-{day}",
                      input_kind="file_export",
-                     note="pages-articles is absent from this run; the File "
-                          "Export is read instead, and the migration check "
-                          "(PLAN §4) applies")
+                     note="the File Export is newer than any pages-articles "
+                          "run on the cut date and is read instead; the "
+                          "migration check (PLAN §4) applies")
 
 
 # ---------------------------------------------------------------------------

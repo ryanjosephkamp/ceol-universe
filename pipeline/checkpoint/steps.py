@@ -23,15 +23,17 @@ the sha256 its record names (the acceptance test).
 
 The rows are the previous pin's in both modes: the re-pin reads the
 archival universe and the OpenList at its pinned revision, so a new cut
-measures new evidence for the same rows. A string a source lists that no
-row holds is counted as a candidate (`measure.json`) for a person; admitting
-rows is a new universe version, not a checkpoint.
+measures new evidence for the same rows. A string a published source lists
+that none listed at the previous pin and no row holds is counted as a
+candidate (`measure.json`) for a person; admitting rows is a new universe
+version, not a checkpoint.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -177,6 +179,7 @@ def step_preflight(ctx: Context) -> list[Path]:
     if not any(Path(p).exists() for p in paths):
         raise StepError("the saved license texts are not here: set "
                         "CEOL_EVIDENCE_DIR (step 8 rebuilds NOTICES from them)")
+    check_apart(ctx)
     roots = {}
     for root in ctx.roots:
         if root.required and not root.mounted:
@@ -208,20 +211,55 @@ def step_preflight(ctx: Context) -> list[Path]:
 WORKSPACE = ("work", "data", "inputs", "private")
 
 
+def within(path: Path, folder: Path) -> bool:
+    """`path` is `folder` or lies inside it, by file identity: a link, or
+    another spelling of a name on a volume that ignores case, still counts."""
+    folder = Path(folder)
+    if not folder.exists():
+        return False
+    p = Path(path).resolve()
+    for anc in (p, *p.parents):
+        try:
+            if anc.exists() and os.path.samefile(anc, folder):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _read_paths(ctx: Context) -> list[Path]:
+    """What a checkpoint reads and never writes: the archive roots, the
+    previous pin and history, the private folders, the OpenList checkout,
+    and this checkout."""
+    return [r.path for r in ctx.roots] + [
+        Path(p) for p in (ctx.previous_pin, ctx.previous_history,
+                          ctx.private_registry, ctx.private_src, ctx.eol_repo,
+                          ctx.repo) if p is not None]
+
+
+def check_apart(ctx: Context) -> None:
+    """The steps write and remove only inside the checkpoint folder: nothing
+    they read may lie inside it, and it may not lie inside an archive root."""
+    for path in _read_paths(ctx):
+        if within(path, ctx.ckpt.dir):
+            raise StepError("an archive root or an input this checkpoint "
+                            "reads lies inside the checkpoint folder")
+    for root in ctx.roots:
+        if within(ctx.ckpt.dir, root.path):
+            raise StepError(f"the checkpoint folder lies inside the archive "
+                            f"root `{root.name}`")
+
+
 def clear_workspace(ctx: Context) -> list[str]:
     # nothing the checkpoint reads may lie inside what is removed: an archive
     # root, the previous pin or history, the private folders, the OpenList
     # checkout, or this checkout. Checked before anything is removed.
-    kept = [r.path for r in ctx.roots] + [
-        p for p in (ctx.previous_pin, ctx.previous_history, ctx.private_registry,
-                    ctx.private_src, ctx.eol_repo, ctx.repo) if p is not None]
+    kept = _read_paths(ctx)
     for name in WORKSPACE:
         folder = (ctx.ckpt.dir / name)
         if folder.is_symlink() or not folder.exists():
             continue
-        inside = [p for p in kept
-                  if Path(p).resolve().is_relative_to(folder.resolve())]
-        if inside:
+        if any(within(p, folder) for p in kept):
             raise StepError(f"an archive root or an input this checkpoint "
                             f"reads lies inside its `{name}/` folder, which "
                             "step 0 clears; nothing was removed")
@@ -250,7 +288,8 @@ def settings(ctx: Context) -> dict:
         "private_registry": str(ctx.private_registry)
         if ctx.private_registry else None,
         # which roots hold the archive: step 3's copies are checked there
-        "archive_roots": [[r.name, str(r.path), r.required] for r in ctx.roots],
+        "archive_roots": [[r.name, str(Path(r.path).resolve()), r.required]
+                          for r in ctx.roots],
         # the private files steps 4 to 11 read: the withheld sources' pins
         # and the maintainer's accounts and tracker
         "private_files": {
@@ -554,17 +593,21 @@ def step_measure(ctx: Context) -> list[Path]:
     if ctx.mode == "run":
         changes = set_changes(ws.data / "cache" / "derived",
                               Path(ctx.previous_pin) / "cache" / "derived")
+        moved = version_changes(ctx)
         found = candidates(ctx, ws)
         write_json(ctx.ckpt.path("changes.json"),
-                   {"sets": changes, "candidates": len(found)})
-        if changes:
+                   {"sets": changes, "versions": moved,
+                    "candidates": len(found)})
+        if changes or moved:
             raise NeedsPerson(
                 f"{len(changes)} derived set(s) differ from the previous pin's "
+                f"and {len(moved)} source(s) are at a new version "
                 "(changes.json). The evidence build and the layers after it "
                 "hold every set to the pin of November 14, 2026 (its sizes and "
-                "records), and the spaced rows are carried from the previous "
-                "pin; measuring changed sets is a code change for a person "
-                "before step 6 can run on this cut")
+                "records), the release's notices and the subset's documents "
+                "name that pin's versions, and the spaced rows are carried "
+                "from the previous pin; building on new sets or versions is a "
+                "code change for a person before step 6 can run on this cut")
     # the rows: the previous pin's
     place(ctx.previous_pin / "universe.parquet", ws.data / "universe.parquet")
     ws.run("06-evidence", "research.evidence.build_evidence")
@@ -584,6 +627,18 @@ def step_measure(ctx: Context) -> list[Path]:
 MEASURED_SETS = tuple(n for n in CENSUS_FILES if not n.endswith(".meta.json")) + (
     "wiktionary_english.txt", "wiktionary_english_all.txt",
     "wiktionary_english_nouns.txt", "wiktionary_english_spaced.txt")
+
+
+def version_changes(ctx: Context) -> dict[str, dict]:
+    """Each source this cut reads at a version other than its pin's."""
+    out = {}
+    for item in read_json(ctx.ckpt.path("resolved.json"))["sources"]:
+        if item.get("unchanged"):
+            continue
+        pin = ctx.registry[item["source"]].pin
+        out[item["source"]] = {"before": pin.version if pin else None,
+                               "now": item["version"]}
+    return out
 
 
 def set_changes(derived: Path, previous: Path) -> dict[str, dict]:

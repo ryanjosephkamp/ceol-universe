@@ -710,3 +710,54 @@ def test_status_starts_again_where_the_run_would(tmp_path, monkeypatch):
     ck.path("preflight.json").write_text(json.dumps({"commit": "0" * 40}))
     assert "started on commit" in S.resume_refusal(ctx, (0, 4, 5))
     assert S.resume_refusal(ctx, (0, 4, 5), from_step=0) is None
+
+
+def test_an_archive_root_under_another_name_for_the_workspace_is_found(tmp_path):
+    import datetime as dt
+    from checkpoint import steps as S
+    ck = Checkpoint(tmp_path / "ckpts", dt.date(2027, 8, 1))
+    for name in S.WORKSPACE:
+        (ck.dir / name).mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(ck.dir / "data")
+    roots = [A.Root("mac", tmp_path / "alias" / "pins", required=True)]
+    if (ck.dir / "DATA").exists():        # a volume that ignores case
+        roots.append(A.Root("ssd", ck.dir / "DATA" / "pins", required=False))
+    for root in roots:
+        _init(root)
+        ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                        roots=[root])
+        with pytest.raises(S.StepError, match="nothing was removed"):
+            S.clear_workspace(ctx)
+        with pytest.raises(S.StepError, match="inside the checkpoint folder"):
+            S.check_apart(ctx)
+        assert (root.path / A.MANIFEST).exists()
+
+
+def test_the_checkpoint_folder_may_not_lie_inside_an_archive_root(tmp_path):
+    import datetime as dt
+    from checkpoint import steps as S
+    root = A.Root("mac", tmp_path / "pins", required=True)
+    _init(root)
+    ck = Checkpoint(root.path / "checkpoints", dt.date(2027, 8, 1))
+    ck.dir.mkdir(parents=True)
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                    roots=[root], repo=tmp_path / "repo")
+    with pytest.raises(S.StepError, match="inside the archive root"):
+        S.check_apart(ctx)
+
+
+def test_a_source_at_a_new_version_stops_a_new_cut(tmp_path):
+    import datetime as dt
+    import json
+    from checkpoint import steps as S
+    from checkpoint.registry import Pin, Registry, Source
+    src = Source(id="panel", name="panel", kind="panel", family="panel",
+                 status="active", cadence="yearly", resolve="pypi",
+                 license="x", pins=[Pin(version="1", retrieved=dt.date(2026, 8, 1))])
+    ck = Checkpoint(tmp_path, dt.date(2027, 8, 1))
+    ck.dir.mkdir(parents=True)
+    ck.path("resolved.json").write_text(json.dumps({"sources": [
+        {"source": "panel", "version": "2", "unchanged": False}]}))
+    ctx = S.Context(ckpt=ck, mode="run", log=lambda *_: None,
+                    registry=Registry(sources={"panel": src}, private_loaded=True))
+    assert S.version_changes(ctx) == {"panel": {"before": "1", "now": "2"}}

@@ -129,9 +129,7 @@ def test_wikimedia_does_not_look_past_the_cut():
 
 
 def test_a_run_without_pages_articles_falls_back_to_the_file_export():
-    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
-    del status["jobs"]["articlesdumprecombine"]
-    pages = _wikimedia_pages(**{f"{WM}/20261101/dumpstatus.json": json.dumps(status)})
+    pages = _ended_run_pages("20260801 20261101")
     src = _source("wiktionary_english", "wikimedia_run",
                   dump_file="pages-articles.xml.bz2")
     got = V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
@@ -151,7 +149,15 @@ def _ended_run_pages(cut_index: str, **over) -> dict[str, str]:
     runs = "".join(f'<a href="{r}/">{r}/</a>\n' for r in cut_index.split())
     return _wikimedia_pages(**{f"{WM}/": runs,
                                f"{WM}/20261101/dumpstatus.json": json.dumps(status),
-                               **over})
+                               f"{FE}/": _EXPORTS_AUG_NOV, **over})
+
+
+#: an export index with November's export only
+_NOVEMBER_ONLY = '<a href="2026-11-01/">2026-11-01/</a>\n'
+
+#: an export index with the months the legacy runs above have
+_EXPORTS_AUG_NOV = ('<a href="2026-08-01/">2026-08-01/</a>\n'
+                    '<a href="2026-11-01/">2026-11-01/</a>\n')
 
 
 def test_a_file_export_without_its_sha256sums_is_not_complete():
@@ -165,7 +171,8 @@ def test_a_file_export_without_its_sha256sums_is_not_complete():
     got = V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
     assert got["version"] == "20260801"
     # with no older run, the export's state is the reason given
-    pages = _ended_run_pages("20261101", **{f"{FE}/2026-11-01/xml/bzip2/": listing})
+    pages = _ended_run_pages("20261101", **{f"{FE}/2026-11-01/xml/bzip2/": listing,
+                                           f"{FE}/": _NOVEMBER_ONLY})
     with pytest.raises(V.ResolveError, match="SHA256SUMS"):
         V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
 
@@ -287,14 +294,12 @@ def test_a_file_export_completed_after_the_cut_is_refused():
     got = V.resolve_wikimedia(src, dt.date(2026, 11, 5), SavedPages(pages))
     assert got["version"] == "20260801"
     with pytest.raises(V.ResolveError, match="after the cut"):
-        V.resolve_wikimedia(src, dt.date(2026, 11, 5),
-                            SavedPages(_ended_run_pages("20261101")))
+        V.resolve_wikimedia(src, dt.date(2026, 11, 5), SavedPages(
+            _ended_run_pages("20261101", **{f"{FE}/": _NOVEMBER_ONLY})))
 
 
 def test_the_file_export_s_sha256sums_is_held_to_the_copy_that_named_the_parts():
-    status = json.loads(_saved("wikimedia-enwiktionary-20261201-dumpstatus.json"))
-    del status["jobs"]["articlesdumprecombine"]
-    pages = _wikimedia_pages(**{f"{WM}/20261101/dumpstatus.json": json.dumps(status)})
+    pages = _ended_run_pages("20260801 20261101")
     src = _source("wiktionary_english", "wikimedia_run",
                   dump_file="pages-articles.xml.bz2")
     got = V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
@@ -404,3 +409,17 @@ def test_a_version_republished_with_another_checksum_stops(tmp_path):
     with pytest.raises(F.FetchError, match="another checksum"):
         F.fetch_all(resolved, tmp_path / "b" / "raw", SavedPages({}), registry,
                     roots, log=lambda *_: None)
+
+
+
+def test_a_file_export_newer_than_the_last_run_is_read_when_the_runs_ended():
+    # the runs stop in August; November's export is complete by the cut
+    pages = _ended_run_pages("20260801")
+    src = _source("wiktionary_english", "wikimedia_run",
+                  dump_file="pages-articles.xml.bz2")
+    got = V.resolve_wikimedia(src, dt.date(2026, 11, 30), SavedPages(pages))
+    assert got["version"] == "2026-11-01"
+    assert got["input_kind"] == "file_export"
+    # an export of the last run's own month is not newer: the run is read
+    got = V.resolve_wikimedia(src, dt.date(2026, 10, 31), SavedPages(pages))
+    assert got["version"] == "20260801"

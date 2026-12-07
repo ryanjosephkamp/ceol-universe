@@ -72,6 +72,8 @@ def _context(args, mode: str, cut: dt.date) -> Context:
     history = _abs(args.previous_history) \
         if getattr(args, "previous_history", None) \
         else _env_path("CEOL_PREVIOUS_HISTORY")
+    if mode == "reproduce":
+        history = None                    # a reproduction backfills, always
     private_src = _env_path("CEOL_PRIVATE") or registry_mod.REPO_ROOT / "private"
     http = None
     if mode == "run":
