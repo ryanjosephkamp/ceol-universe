@@ -209,6 +209,22 @@ WORKSPACE = ("work", "data", "inputs", "private")
 
 
 def clear_workspace(ctx: Context) -> list[str]:
+    # nothing the checkpoint reads may lie inside what is removed: an archive
+    # root, the previous pin or history, the private folders, the OpenList
+    # checkout, or this checkout. Checked before anything is removed.
+    kept = [r.path for r in ctx.roots] + [
+        p for p in (ctx.previous_pin, ctx.previous_history, ctx.private_registry,
+                    ctx.private_src, ctx.eol_repo, ctx.repo) if p is not None]
+    for name in WORKSPACE:
+        folder = (ctx.ckpt.dir / name)
+        if folder.is_symlink() or not folder.exists():
+            continue
+        inside = [p for p in kept
+                  if Path(p).resolve().is_relative_to(folder.resolve())]
+        if inside:
+            raise StepError(f"an archive root or an input this checkpoint "
+                            f"reads lies inside its `{name}/` folder, which "
+                            "step 0 clears; nothing was removed")
     cleared = []
     for name in WORKSPACE:
         path = ctx.ckpt.dir / name
@@ -233,6 +249,8 @@ def settings(ctx: Context) -> dict:
         if history and Path(history).exists() else None,
         "private_registry": str(ctx.private_registry)
         if ctx.private_registry else None,
+        # which roots hold the archive: step 3's copies are checked there
+        "archive_roots": [[r.name, str(r.path), r.required] for r in ctx.roots],
         # the private files steps 4 to 11 read: the withheld sources' pins
         # and the maintainer's accounts and tracker
         "private_files": {
@@ -905,14 +923,51 @@ def kept(ctx: Context, number: int, name: str) -> bool:
         KEPT_CHECKS.get(name, lambda _ctx: True)(ctx)
 
 
-def resume_plan(ctx: Context, numbers: tuple[int, ...]) -> list[tuple[int, str, str]]:
+def resume_refusal(ctx: Context, numbers: tuple[int, ...],
+                   from_step: int | None = None) -> str | None:
+    """Why a resume would stop before any step runs, or None."""
+    started = ctx.ckpt.path("preflight.json")
+    preflight_runs = 0 in numbers and (
+        (from_step is not None and from_step <= 0)
+        or not ctx.ckpt.is_done(0, "preflight"))
+    if started.exists() and not preflight_runs and ctx.repo is not None:
+        # the builders run from the commit step 0 recorded, the steps from
+        # this checkout: a resume on other code, committed or not, would
+        # mix the two
+        was = read_json(started).get("commit")
+        now = _git(ctx.repo, "rev-parse", "HEAD").strip()
+        if was and was != now:
+            return (f"this checkpoint was started on commit {was[:10]}, "
+                    f"and the checkout is at {now[:10]}: give --from-step 0 "
+                    "to run every step again on this code")
+        if _git(ctx.repo, "status", "--porcelain", "--untracked-files=no"):
+            return ("the tree has uncommitted changes to tracked files; a "
+                    "checkpoint resumes only on the committed code it started "
+                    "on")
+        recorded = read_json(started).get("settings")
+        if recorded is not None and recorded != settings(ctx):
+            changed = sorted(k for k, v in settings(ctx).items()
+                             if recorded.get(k) != v)
+            return (f"this checkpoint was started with other settings "
+                    f"({', '.join(changed)}): give --from-step 0 to run every "
+                    "step again with these")
+    return None
+
+
+def resume_plan(ctx: Context, numbers: tuple[int, ...],
+                from_step: int | None = None,
+                to_step: int | None = None) -> list[tuple[int, str, str]]:
     """What a resume would do with each step, by the test `run_steps` uses:
-    kept, or run (again): every step after one that runs, and the
-    assertions on every resume."""
+    kept, or run (again): every step from `from_step`, every step after one
+    that runs, and the assertions on every resume."""
     out, rerun = [], False
     for number, name, _fn in STEPS:
         if number not in numbers:
             continue
+        if to_step is not None and number > to_step:
+            break
+        if from_step is not None and number >= from_step:
+            rerun = True
         if not rerun and number not in ALWAYS_RUN and kept(ctx, number, name):
             out.append((number, name, "done"))
             continue
@@ -933,29 +988,9 @@ def run_steps(ctx: Context, numbers: tuple[int, ...],
         removed = ctx.ckpt.clear_from(from_step)
         if removed:
             ctx.log(f"[checkpoint] cleared {', '.join(removed)}")
-    started = ctx.ckpt.path("preflight.json")
-    preflight_runs = 0 in numbers and not ctx.ckpt.is_done(0, "preflight")
-    if started.exists() and not preflight_runs and ctx.repo is not None:
-        # the builders run from the commit step 0 recorded, the steps from
-        # this checkout: a resume on other code, committed or not, would
-        # mix the two
-        was = read_json(started).get("commit")
-        now = _git(ctx.repo, "rev-parse", "HEAD").strip()
-        if was and was != now:
-            raise StepError(f"this checkpoint was started on commit {was[:10]}, "
-                            f"and the checkout is at {now[:10]}: give "
-                            "--from-step 0 to run every step again on this code")
-        if _git(ctx.repo, "status", "--porcelain", "--untracked-files=no"):
-            raise StepError("the tree has uncommitted changes to tracked "
-                            "files; a checkpoint resumes only on the committed "
-                            "code it started on")
-        recorded = read_json(started).get("settings")
-        if recorded is not None and recorded != settings(ctx):
-            changed = sorted(k for k, v in settings(ctx).items()
-                             if recorded.get(k) != v)
-            raise StepError(f"this checkpoint was started with other settings "
-                            f"({', '.join(changed)}): give --from-step 0 to run "
-                            "every step again with these")
+    refusal = resume_refusal(ctx, numbers)
+    if refusal:
+        raise StepError(refusal)
     rerun = False
     for number, name, fn in STEPS:
         if number not in numbers:

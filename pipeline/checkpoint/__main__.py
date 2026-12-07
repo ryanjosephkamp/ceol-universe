@@ -35,7 +35,7 @@ from .screens import ScreenError
 from .workspace import WorkspaceError
 from .layout import Checkpoint, read_json
 from .steps import (REPRODUCE, STEPS, Context, StepError, resume_plan,
-                    run_steps)
+                    resume_refusal, run_steps)
 
 #: the folder name of a reproduction, in place of a cut date
 REPRODUCE_NAME = "reproduce"
@@ -135,10 +135,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             mode = "reproduce" if args.cut is None else "run"
             ctx = _context(args, mode, args.cut or dt.date.today())
-            numbers = REPRODUCE if mode == "reproduce" else \
-                tuple(n for n, _, _ in STEPS)
-            # what a resume would do: a step shown done is kept
-            for number, name, state in resume_plan(ctx, numbers):
+            numbers = _steps_arg(args.steps, REPRODUCE if mode == "reproduce"
+                                 else tuple(n for n, _, _ in STEPS))
+            # what the same command as `run` or `reproduce` would do
+            refusal = resume_refusal(ctx, numbers, args.from_step)
+            if refusal:
+                print(f"a resume would stop: {refusal}")
+            for number, name, state in resume_plan(ctx, numbers, args.from_step,
+                                                   args.to_step):
                 print(f"{number:2d} {name:12s} {state}")
             return 0
         if args.command == "reproduce":

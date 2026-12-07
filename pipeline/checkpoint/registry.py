@@ -28,7 +28,8 @@ PRIVATE_REGISTRY = input_path("CEOL_PRIVATE_REGISTRY", "registry")
 KINDS = ("panel", "comparison", "corpus", "screen")
 STATUSES = ("active", "frozen", "withheld", "retired")
 
-#: the resolve rules a withheld source may have: none moves on its own
+#: the resolve rules a frozen or withheld source may have: none moves
+#: on its own
 HELD_RESOLVE = ("frozen", "pinned", "manual")
 CADENCES = ("monthly", "yearly", "irregular", "none")
 #: resolver names; resolve.py has one function per name
@@ -222,8 +223,9 @@ def parse(public: dict, overlay: dict | None = None) -> Registry:
                                     f"{', '.join(given)} belong in the private "
                                     "overlay, not the public registry")
         source = _source(raw, where)
-        if source.withheld and source.resolve not in HELD_RESOLVE:
-            raise RegistryError(f"{where}: a withheld source never moves "
+        if source.status in ("frozen", "withheld") and \
+                source.resolve not in HELD_RESOLVE:
+            raise RegistryError(f"{where}: a {source.status} source never moves "
                                 "automatically; its resolve is one of "
                                 f"{', '.join(HELD_RESOLVE)}")
         if source.id in sources:

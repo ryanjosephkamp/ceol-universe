@@ -386,6 +386,11 @@ def sync(roots: list[Root], pending_dir: Path, log=print) -> dict:
             # copied again.
             listed = {e.rel for e in pending}
             held = read_manifest(root.path)
+            extra = set(held) - set(manifest)
+            if extra:
+                raise ArchiveError(f"`{root.name}` lists {len(extra)} file(s) "
+                                   f"`{source.name}`'s manifest lacks; a person "
+                                   "decides which manifest is right")
             for key, digest in sorted(manifest.items()):
                 rel = key.removeprefix("./")
                 if rel in listed:

@@ -291,6 +291,9 @@ def resolve_source(source, cut: dt.date, http) -> dict:
     if source.resolve == "manual":
         return _pin_result(source, "a new edition may exist; a person decides "
                                    "(it would be withheld in any case)")
+    if source.status != "active":
+        # the registry refuses this; a source that is not active never moves
+        return _pin_result(source, f"{source.status}: the pinned version")
     result = RESOLVERS[source.resolve](source, cut, http)
     pin = source.pin
     result["unchanged"] = bool(pin and pin.version == result["version"])

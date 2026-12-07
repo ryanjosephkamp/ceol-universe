@@ -651,3 +651,62 @@ def test_status_shows_what_a_resume_would_do(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "KEPT_CHECKS", {})
     assert [s for _n, _name, s in S.resume_plan(ctx, (1, 2, 9, 10))] == [
         "done", "done", "done; runs again on every resume", "runs again"]
+
+
+def test_step_0_removes_nothing_when_an_archive_root_lies_in_its_workspace(tmp_path):
+    import datetime as dt
+    from checkpoint import steps as S
+    ck = Checkpoint(tmp_path / "ckpts", dt.date(2027, 8, 1))
+    for name in S.WORKSPACE:
+        (ck.dir / name).mkdir(parents=True)
+    root = A.Root("mac", ck.dir / "data" / "pins", required=True)
+    _init(root)
+    (ck.dir / "work" / "code.py").write_text("x = 1\n")
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                    roots=[root])
+    with pytest.raises(S.StepError, match="nothing was removed"):
+        S.clear_workspace(ctx)
+    assert (root.path / A.MANIFEST).exists()
+    assert (ck.dir / "work" / "code.py").exists()
+
+
+def test_the_settings_name_the_archive_roots(tmp_path):
+    import datetime as dt
+    from checkpoint import steps as S
+    ck = Checkpoint(tmp_path, dt.date(2027, 8, 1))
+    a = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                  roots=[A.Root("mac", tmp_path / "pins", required=True)])
+    b = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                  roots=[A.Root("mac", tmp_path / "mirror", required=True)])
+    assert S.settings(a)["archive_roots"] != S.settings(b)["archive_roots"]
+
+
+def test_sync_stops_when_a_root_lists_what_the_source_root_lacks(tmp_path):
+    mac, drive = _roots(tmp_path, drive_mounted=True)
+    e = _file(tmp_path / "fetched", "a.txt", b"alpha\n")
+    A.add([mac, drive], [e], tmp_path / "pending", log=lambda *_: None)
+    (mac.path / A.MANIFEST).write_text("")             # the line is gone
+    (mac.path / e.rel).unlink()
+    with pytest.raises(A.ArchiveError, match="manifest lacks"):
+        A.sync([mac, drive], tmp_path / "pending", log=lambda *_: None)
+
+
+def test_status_starts_again_where_the_run_would(tmp_path, monkeypatch):
+    import datetime as dt
+    import json
+    from checkpoint import steps as S
+    names = {0: "preflight", 4: "s4", 5: "s5"}
+    monkeypatch.setattr(S, "STEPS", tuple(
+        (n, names[n], lambda ctx: []) for n in (0, 4, 5)))
+    ck = Checkpoint(tmp_path, dt.date(2027, 8, 1))
+    for n in (0, 4, 5):
+        ck.mark_done(n, names[n], [])
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None)
+    assert [st for _n, _name, st in S.resume_plan(ctx, (0, 4, 5), from_step=4)] \
+        == ["done", "runs again", "runs again"]
+    assert [n for n, _name, _st in S.resume_plan(ctx, (0, 4, 5), to_step=4)] \
+        == [0, 4]
+    # started on another commit: a resume stops, unless step 0 runs again
+    ck.path("preflight.json").write_text(json.dumps({"commit": "0" * 40}))
+    assert "started on commit" in S.resume_refusal(ctx, (0, 4, 5))
+    assert S.resume_refusal(ctx, (0, 4, 5), from_step=0) is None

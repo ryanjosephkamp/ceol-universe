@@ -190,3 +190,5 @@ def test_a_withheld_source_never_resolves_automatically():
     del public["source"][0]["pin"]        # its pins are the overlay's
     with pytest.raises(R.RegistryError, match="never moves automatically"):
         R.parse(public)
+    with pytest.raises(R.RegistryError, match="never moves automatically"):
+        R.parse(_minimal(status="frozen", resolve="pypi"))
