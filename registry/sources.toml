@@ -31,6 +31,21 @@ dump_file = "pages-articles.xml.bz2"
 license = "CC BY-SA 4.0 and GFDL, under the Wikimedia Terms of Use (https://en.wiktionary.org/wiki/Wiktionary:Copyrights)"
 derived = ["wiktionary_english"]
 
+# Archived by hand and listed before the pin of August 1 so that it never
+# becomes the pin in effect: the maturity rule (docs/UPKEEP.md §12) reads it
+# as the dump at least 6 months older than a cut's.
+[[source.pin]]
+version = "20260501"
+release_date = 2026-05-01
+retrieved = 2026-12-05
+archived = 2026-12-05
+[[source.pin.files]]
+name = "enwiktionary-20260501-pages-articles.xml.bz2"
+sha256 = "e5fbaf0acb67148c054d3fa72cea15d9bf3731c9d5f277e40f850aa3546ae50d"
+bytes = 1584237782
+provider_checksum = "sha1:f95a84ce8afcab94bd7323237a3018466fc1c1de"
+archive_path = "wiktionary/enwiktionary-20260501/enwiktionary-20260501-pages-articles.xml.bz2"
+
 [[source.pin]]
 version = "20260801"
 release_date = 2026-08-04
