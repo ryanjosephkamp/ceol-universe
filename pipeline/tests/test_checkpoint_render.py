@@ -118,3 +118,29 @@ def test_a_license_action_names_only_a_published_source(tmp_path):
     write_json(ctx.ckpt.path("resolved.json"), {"sources": [
         {"source": "not_in_registry", "version": "v9", "files": [{}]}]})
     assert "not_in_registry" not in json.dumps(R.needs_person(ctx))
+
+
+def test_a_row_whose_public_status_moves_stops_for_a_person(tmp_path):
+    import dataclasses
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    ctx = _ctx(tmp_path)
+    prev = tmp_path / "previous"
+    (prev / "release").mkdir(parents=True)
+    ctx = dataclasses.replace(ctx, previous_pin=prev)
+    now = ctx.ws.data / "release"
+    now.mkdir(parents=True)
+    name = "ceol-universe-v1.0.held-back.parquet"
+
+    def held(folder, words):
+        pq.write_table(pa.table({"word": words}), folder / name)
+
+    held(prev / "release", ["aa", "bb"])
+    held(now, ["aa", "bb"])
+    assert R.held_back_moves(ctx) == {}
+    assert not any("held back" in i for i in R.needs_person(ctx)["items"])
+    held(now, ["aa", "cc", "dd"])
+    assert R.held_back_moves(ctx) == {
+        "v1.0": {"newly held back": 2, "newly shipped": 1}}
+    item = next(i for i in R.needs_person(ctx)["items"] if "held back" in i)
+    assert item.startswith("v1.0: 2 row(s)") and "cc" not in item

@@ -58,9 +58,12 @@ def derive_word_list(raw: Path, out: Path,
     meta = {"source": out.stem, **result,
             "artifact_sha256": sha256_file(raw),
             "derived_by": "checkpoint.derive"}
-    if openlist_meta is not None and Path(openlist_meta).exists():
+    if openlist_meta is not None:
+        # the EOL's derived sha256 for this list, which the evidence build
+        # compares with (absent, the comparison stops)
         meta["openlist_derived_sha256"] = json.loads(
-            Path(openlist_meta).read_text(encoding="utf-8"))["derived_sha256"]
+            Path(openlist_meta).read_text(encoding="utf-8")).get(
+            "derived_sha256") if Path(openlist_meta).exists() else None
     meta_path = out.with_name(f"{out.stem}.meta.json")
     if meta_path.is_symlink():
         meta_path.unlink()                # never write through a link

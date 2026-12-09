@@ -14,6 +14,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import unicodedata
 import urllib.request
 from datetime import date
@@ -210,3 +211,14 @@ def open_maybe_gzip(path: Path, encoding="utf-8", errors="strict"):
     if path.suffix == ".gz":
         return gzip.open(path, "rt", encoding=encoding, errors=errors)
     return open(path, encoding=encoding, errors=errors)
+
+
+def recorded_sha256(meta: dict, key: str, what: str) -> str:
+    """A sha256 a meta records, which a comparison needs: one that is absent
+    or not 64 hex digits raises, so that only a recorded difference reads
+    as a different input."""
+    value = meta.get(key)
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise RuntimeError(f"{what}: its meta records no {key}, so its input "
+                           "cannot be compared")
+    return value

@@ -148,11 +148,12 @@ def fetch_all(resolved: dict, raw_dir: Path, http, registry, roots,
     """Every changed source's files into raw/<source>/<version>/; an
     unchanged source's pinned files re-hashed in a mounted root."""
     today = dt.date.today().isoformat()
+    cut = dt.date.fromisoformat(resolved["cut"])
     out = {"files": []}
     for item in resolved["sources"]:
         source = registry[item["source"]]
         if item.get("unchanged"):
-            pin = source.pin
+            pin = source.pin_on(cut)
             # the same version: the provider's checksums now must still be
             # the archived copy's (a file republished under one name stops)
             stated = {f["name"]: f.get("provider_checksum")

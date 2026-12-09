@@ -67,6 +67,28 @@ def rows_left(ctx) -> dict[str, int]:
     return {k: v for k, v in out.items() if v}
 
 
+def held_back_moves(ctx) -> dict[str, dict[str, int]]:
+    """For each release, the rows the previous pin's public version shipped
+    and this one holds back, and the rows it held back that this one ships
+    (counts only). Either move, published beside the previous version,
+    shows which strings only a withheld list or channel lists."""
+    import pyarrow.parquet as pq
+    out = {}
+    for version in ("v1.0", "v2.1"):
+        name = f"ceol-universe-{version}.held-back.parquet"
+        prev = ctx.previous_pin and Path(ctx.previous_pin) / "release" / name
+        now = ctx.ws.data / "release" / name
+        if not prev or not prev.exists() or not now.exists():
+            continue
+        before = set(pq.read_table(prev, columns=["word"])["word"].to_pylist())
+        after = set(pq.read_table(now, columns=["word"])["word"].to_pylist())
+        moves = {"newly held back": len(after - before),
+                 "newly shipped": len(before - after)}
+        if any(moves.values()):
+            out[version] = moves
+    return out
+
+
 def changelog(ctx) -> str:
     history = _maybe(ctx.ckpt.path("history.json"))
     first = ctx.previous_history is None
@@ -195,6 +217,16 @@ def needs_person(ctx) -> dict:
         items.append("Name the version this checkpoint's release becomes "
                      "(docs/UPKEEP.md §8): its folders keep the names of the "
                      "versions they extend (v2.1 and v1.0).")
+    if ctx.mode == "run":
+        for version, moves in held_back_moves(ctx).items():
+            items.append(
+                f"{version}: {moves['newly held back']:,} row(s) the previous "
+                f"public version shipped are held back, and "
+                f"{moves['newly shipped']:,} it held back ship. Published "
+                "beside the previous version, either shows which strings only "
+                "a withheld list or channel lists; a person decides before "
+                "any release (docs/UPKEEP.md §3: a source dropping a string "
+                "never removes a row).")
     measured = _maybe(ctx.ckpt.path("measure.json"))
     if measured.get("candidates"):
         items.append(f"{measured['candidates']:,} candidate strings: whether to "

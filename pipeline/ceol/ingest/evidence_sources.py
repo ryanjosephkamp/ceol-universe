@@ -26,8 +26,8 @@ import tarfile
 from pathlib import Path
 
 from .census_sources import PINS, _finish, scowl_archive, scowl_patterns
-from .common import (DERIVED_DIR, EOL_REPO, NLTK_WORDNET_ZIP, SourceCensus, resolve_artifact,
-                     sha256_file)
+from .common import (DERIVED_DIR, EOL_REPO, NLTK_WORDNET_ZIP, SourceCensus, recorded_sha256,
+                     resolve_artifact, sha256_file)
 
 #: EOL derived sets used as binary detectors, as the pin of November 14,
 #: 2026 read them (same values the C3 audit verified; the EOL's metas at
@@ -132,12 +132,10 @@ def ingest_scowl_tiers() -> dict:
     # same archive (its meta's artifact sha256), recorded otherwise.
     eol_derived = EOL_REPO / ".cache" / "sources" / "derived"
     eol_meta = eol_derived / "scowl.meta.json"
-    eol_sha = json.loads(eol_meta.read_text(encoding="utf-8")).get(
-        "artifact_sha256") if eol_meta.exists() else None
-    if eol_sha is None:
-        # only a recorded difference makes the comparison not comparable
-        raise RuntimeError("scowl: the EOL's meta names no archive, so its "
-                           "tier map cannot be compared")
+    # only a recorded difference makes the comparison not comparable
+    eol_sha = recorded_sha256(json.loads(eol_meta.read_text(encoding="utf-8"))
+                              if eol_meta.exists() else {},
+                              "artifact_sha256", "the EOL's scowl")
     comparable = eol_sha == sha
     eol_tsv = eol_derived / "scowl_tiers.tsv"
     same = lower = higher = eol_only = 0

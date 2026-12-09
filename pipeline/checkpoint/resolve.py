@@ -57,8 +57,8 @@ def _resolved(source, version: str, release_date: dt.date | None,
             "files": files, "archive_dir": archive_dir, **extra}
 
 
-def _pin_result(source, note: str) -> dict:
-    pin = source.pin
+def _pin_result(source, cut: dt.date, note: str) -> dict:
+    pin = source.pin_on(cut)
     return {"source": source.id, "version": pin.version if pin else None,
             "release_date": pin.release_date.isoformat()
             if pin and pin.release_date else None,
@@ -302,19 +302,19 @@ RESOLVERS = {
 
 def resolve_source(source, cut: dt.date, http) -> dict:
     if source.resolve == "frozen":
-        return _pin_result(source, "frozen: the pinned version, re-hashed from "
+        return _pin_result(source, cut, "frozen: the pinned version, re-hashed from "
                                    "the archive")
     if source.resolve == "pinned":
-        return _pin_result(source, "pinned: a new version is a decision, "
+        return _pin_result(source, cut, "pinned: a new version is a decision, "
                                    "never automatic")
     if source.resolve == "manual":
-        return _pin_result(source, "a new edition may exist; a person decides "
+        return _pin_result(source, cut, "a new edition may exist; a person decides "
                                    "(it would be withheld in any case)")
     if source.status != "active":
         # the registry refuses this; a source that is not active never moves
-        return _pin_result(source, f"{source.status}: the pinned version")
+        return _pin_result(source, cut, f"{source.status}: the pinned version")
     result = RESOLVERS[source.resolve](source, cut, http)
-    pin = source.pin
+    pin = source.pin_on(cut)
     result["unchanged"] = bool(pin and pin.version == result["version"])
     return result
 

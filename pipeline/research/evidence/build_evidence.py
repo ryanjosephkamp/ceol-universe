@@ -38,7 +38,8 @@ import sys
 from pathlib import Path
 
 from ceol.grammar import CENSUS_CLASSES
-from ceol.ingest.common import DERIVED_DIR, EOL_REPO, sha256_file
+from ceol.ingest.common import (DERIVED_DIR, EOL_REPO, recorded_sha256,
+                               sha256_file)
 from research.universe import repin
 from ceol.ingest.evidence_sources import (EOL_DERIVED_PINS, SCOWL_TIERS_TSV,
                                           read_eol_derived)
@@ -143,22 +144,20 @@ def same_input(src: str) -> bool:
     eol = _meta(eol_meta_path)
     if src in EOL_LISTS:
         # a checkpoint derives these lists itself, and its meta beside each
-        # names the EOL's derived sha256 it stands in for
-        want = eol.get("openlist_derived_sha256", eol.get("derived_sha256"))
-        if want is None:
-            raise RuntimeError(f"{src}: its meta names no derived sha256")
+        # names the EOL's derived sha256 it stands in for (never its own)
+        key = "openlist_derived_sha256" \
+            if eol.get("derived_by") == "checkpoint.derive" else "derived_sha256"
+        want = recorded_sha256(eol, key, src)
         return sha256_file(EOL_DERIVED / f"{src}.txt") == want
     mine = _meta(DERIVED_DIR / f"{src}.meta.json")
     keys = ("artifact_sha256", "aff_sha256") if src.startswith("hunspell_") \
         else ("artifact_sha256",)
-    absent = [k for k in keys if mine.get(k) is None or eol.get(k) is None]
-    if absent:
-        # only a recorded difference makes a detector not comparable
-        raise RuntimeError(f"{src}: a meta lacks {', '.join(absent)}, so its "
-                           "input cannot be compared with the EOL's")
+    # only a recorded difference makes a detector not comparable
+    pairs = [(recorded_sha256(mine, k, src), recorded_sha256(eol, k, f"the "
+              f"EOL's {src}")) for k in keys]
     if screened_out(mine):
         return False                  # the same dump, less the screened keys
-    return all(mine[k] == eol[k] for k in keys)
+    return all(a == b for a, b in pairs)
 
 
 def screened_out(meta: dict) -> bool:

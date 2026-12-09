@@ -99,7 +99,7 @@ def test_the_reproduction_is_held_only_on_the_input_the_eol_read(dirs):
     with pytest.raises(RuntimeError, match="no meta"):
         B.same_input("wordnet")
     _write(mine, "hunspell_en_US.meta.json", json.dumps({"aff_sha256": "b" * 64}))
-    with pytest.raises(RuntimeError, match="lacks artifact_sha256"):
+    with pytest.raises(RuntimeError, match="no artifact_sha256"):
         B.same_input("hunspell_en_US")
 
 
@@ -107,12 +107,18 @@ def test_an_own_list_is_comparable_when_it_is_the_list_the_eol_derived(dirs):
     _, eol = dirs
     sha = _write(eol, "enable1.txt", "apple\n")
     # a checkpoint's own meta, naming the OpenList's derived sha256
+    mine = {"derived_sha256": sha, "derived_by": "checkpoint.derive"}
     _write(eol, "enable1.meta.json", json.dumps(
-        {"derived_sha256": sha, "openlist_derived_sha256": sha}))
+        {**mine, "openlist_derived_sha256": sha}))
     assert B.same_input("enable1")
     _write(eol, "enable1.meta.json", json.dumps(
-        {"derived_sha256": sha, "openlist_derived_sha256": "d" * 64}))
+        {**mine, "openlist_derived_sha256": "d" * 64}))
     assert not B.same_input("enable1")
+    # a checkpoint's meta that names no OpenList list is never its own
+    for absent in ({**mine, "openlist_derived_sha256": None}, mine):
+        _write(eol, "enable1.meta.json", json.dumps(absent))
+        with pytest.raises(RuntimeError, match="openlist_derived_sha256"):
+            B.same_input("enable1")
     # the OpenList's own meta
     _write(eol, "enable1.meta.json", json.dumps({"derived_sha256": sha}))
     assert B.same_input("enable1")

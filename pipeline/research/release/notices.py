@@ -53,11 +53,14 @@ WORDFREQ_METADATA_SHA256 = {
 }
 
 
-#: the sha256 of each SCOWL archive whose `Copyright` file and ENABLE readme
-#: (at ENABLE_LINES) the review read; another archive's texts are for a
-#: person to read, since a line range read from it could quote other text
+#: each SCOWL archive whose `Copyright` file and ENABLE readme the review
+#: read: its sha256, and the readme's lines that hold ENABLE's statement in
+#: it. Another archive's texts are for a person to read, since a line range
+#: read from it could quote other text.
 SCOWL_READ = {
-    "2020.12.07": "5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc",
+    "2020.12.07": {
+        "sha256": "5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc",
+        "enable_lines": (104, 118)},
 }
 
 
@@ -66,7 +69,7 @@ def scowl_tar() -> tuple[str, list[Path], str]:
     and its sha256, from the pin's record (research/pin_sources.py)."""
     f = pin_sources.pinned_file("scowl")
     version = pin_sources.version("scowl")
-    if SCOWL_READ.get(version) != f["sha256"]:
+    if SCOWL_READ.get(version, {}).get("sha256") != f["sha256"]:
         raise SystemExit(f"SCOWL {version}: no license text was read for this "
                          "archive; a person reads its Copyright file and the "
                          "ENABLE readme's lines and records the archive's "
@@ -112,7 +115,12 @@ def scowl_heading() -> str:
 
 #: the excerpts, as 1-based inclusive line ranges of each text
 EN_GB_LINES = ((1, 28), (153, 172), (215, 215))
-ENABLE_LINES = (104, 118)
+
+
+def enable_lines() -> tuple[int, int]:
+    """The ENABLE readme's lines that hold its statement, in the archive the
+    pin reads (SCOWL_READ)."""
+    return SCOWL_READ[pin_sources.version("scowl")]["enable_lines"]
 WORDFREQ_LINES = (484, 532)
 
 
@@ -186,7 +194,7 @@ def inputs() -> dict[str, str]:
         "wordnet": wordnet.read("wordnet/LICENSE").decode("utf-8").replace("\r\n", "\n"),
         "scowl": member(f"{folder}/Copyright"),
         "enable": _lines(member(f"{folder}/r/enable/readme", "latin-1"),
-                         (ENABLE_LINES,)),
+                         (enable_lines(),)),
         "en_gb": _lines(en_gb, EN_GB_LINES),
         "wordfreq": _lines(metadata, (WORDFREQ_LINES,)),
     }
@@ -297,7 +305,7 @@ def render(version: str, texts: dict[str, str]) -> str:
         "",
         "The field `enable1` is derived from the ENABLE word list. Its "
         f"public-domain statement, verbatim, as SCOWL {scowl} carries its "
-        f"readme ({ranges_in_words((ENABLE_LINES,))}). Its authors ask to be "
+        f"readme ({ranges_in_words((enable_lines(),))}). Its authors ask to be "
         "credited as the "
         "originators of the list: Alan Beale, its researcher and compiler, "
         "and M. Cooper, the package's maintainer.",

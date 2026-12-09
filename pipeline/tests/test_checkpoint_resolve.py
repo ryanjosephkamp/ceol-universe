@@ -224,6 +224,20 @@ def test_frozen_pinned_and_manual_sources_are_not_fetched():
         assert got["unchanged"] is True and got["files"] == []
 
 
+def test_a_backdated_cut_reads_the_pin_in_effect_on_its_date():
+    from checkpoint.registry import Pin
+    source = _source("example", "frozen")
+    source.pins = [Pin(version="1", retrieved=dt.date(2026, 8, 1),
+                       release_date=dt.date(2026, 8, 1)),
+                   Pin(version="2", retrieved=dt.date(2026, 12, 9),
+                       release_date=dt.date(2026, 12, 1),
+                       checkpoint=dt.date(2026, 12, 5))]
+    got = V.resolve_source(source, dt.date(2026, 11, 14), SavedPages({}))
+    assert (got["version"], got["release_date"]) == ("1", "2026-08-01")
+    got = V.resolve_source(source, dt.date(2026, 12, 5), SavedPages({}))
+    assert (got["version"], got["release_date"]) == ("2", "2026-12-01")
+
+
 # ---------------------------------------------------------------------------
 # The fetcher
 # ---------------------------------------------------------------------------
@@ -390,7 +404,8 @@ def _unchanged(tmp_path: Path, stated: str):
     src.pins = [Pin(version="1", retrieved=dt.date(2026, 8, 1), files=(
         PinFile(name="list.txt", sha256=hashlib.sha256(body).hexdigest(),
                 bytes=len(body), archive_path="lists/list.txt"),))]
-    resolved = {"sources": [{"source": "panel", "version": "1",
+    resolved = {"cut": "2026-12-06",
+                "sources": [{"source": "panel", "version": "1",
                              "unchanged": True, "files": [{
                                  "name": "list.txt",
                                  "url": "https://example.invalid/list.txt",
@@ -420,7 +435,8 @@ def _new_version_held(tmp_path: Path, held: bytes, stated: bytes):
     (root.path / "dump" / "20261201" / "d.xml.bz2").write_bytes(held)
     (root.path / MANIFEST).touch()
     src = _source("panel", "wikimedia_run")
-    resolved = {"sources": [{"source": "panel", "version": "20261201",
+    resolved = {"cut": "2026-12-06",
+                "sources": [{"source": "panel", "version": "20261201",
                              "unchanged": False, "archive_dir": "dump/20261201",
                              "files": [{
                                  "name": "d.xml.bz2", "bytes": len(stated),

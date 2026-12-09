@@ -58,7 +58,6 @@ OUT_PARQUET = DATA_DIR / "universe_v2_provenance.parquet"
 OUT_JSON = OUT_DIR / "provenance.json"
 MANIFEST = OUT_DIR / "eol_dictionaries_manifest.json"
 EVIDENCE_JSON = REPO / "research" / "evidence" / "evidence.json"
-FEATURES_JSON = REPO / "research" / "features" / "features.json"
 #: the features build's record, which names data/features.parquet's sha256
 FEATURES_MANIFEST = REPO / "research" / "features" / "features_manifest.json"
 
@@ -814,11 +813,13 @@ def _log_vs_containment(table, layer, wordnet_listed) -> dict:
 
 def reconciliations(measured: dict) -> dict:
     """Ties between this layer and the committed record."""
-    features = json.loads(FEATURES_JSON.read_text(encoding="utf-8"))
+    # the features build's own count (features.json, the gate report's
+    # record, is not rebuilt by a checkpoint)
+    manifest = json.loads(FEATURES_MANIFEST.read_text(encoding="utf-8"))
     by_class = measured["rows_by_class"]
     gen = measured["generated"]
     return {
-        "sr2_reading_b_rows": features["doc_figures"]["sr2_b_rows"],
+        "sr2_reading_b_rows": manifest["sr2_reading_b"]["rows"],
         "channel_only_plus_neither":
             by_class["channel_only"] + by_class["neither"],
         "generated_in_the_valid_dictionary":

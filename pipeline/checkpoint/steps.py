@@ -684,9 +684,13 @@ def step_measure(ctx: Context) -> list[Path]:
     if ctx.mode == "run":
         record["candidates"] = read_json(ctx.ckpt.path("changes.json"))["candidates"]
     write_json(rows, record)
+    # the evidence record and its companion, which step 8 checks the
+    # evidence table against
+    evidence = ws.work / "pipeline" / "research" / "evidence"
+    records = [evidence / "evidence.json", evidence / "wordnet_beyond_frame.txt"]
     if ctx.mode == "run":
-        return [out, rows, ctx.ckpt.path("changes.json")]
-    return [out, rows]
+        return [out, rows, ctx.ckpt.path("changes.json"), *records]
+    return [out, rows, *records]
 
 
 #: the derived files step 6's evidence build reads, compared with the
@@ -712,7 +716,7 @@ def version_changes(ctx: Context) -> dict[str, dict]:
         elif item.get("unchanged"):
             continue
         else:
-            pin = ctx.registry[sid].pin
+            pin = ctx.registry[sid].pin_on(ctx.ckpt.cut)
             before = pin.version if pin else None
         if before != item["version"]:
             out[sid] = {"before": before, "now": item["version"]}
