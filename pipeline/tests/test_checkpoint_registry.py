@@ -208,6 +208,17 @@ def test_a_reproduction_reads_the_pin_of_its_day():
     assert src.pin_on(R.dt.date(2025, 1, 1)) is None
 
 
+def test_the_may_2026_dump_serves_the_maturity_rule_and_is_never_in_effect():
+    from checkpoint.screens import mature_dump
+    pins = _registry()["wiktionary_english"].pins
+    may = next(p for p in pins if p.version == "20260501")
+    after = pins[pins.index(may) + 1:]
+    # a pin listed after it took effect no later, so it never wins pin_on
+    assert any(p.adopted <= may.adopted for p in after)
+    assert mature_dump([(p.version, p) for p in pins],
+                       R.dt.date(2026, 12, 1))[0] == "20260501"
+
+
 def test_a_withheld_source_never_resolves_automatically():
     public = _minimal(status="withheld", resolve="pypi")
     del public["source"][0]["pin"]        # its pins are the overlay's
