@@ -805,7 +805,9 @@ def test_a_release_built_in_a_workspace_names_its_commit(tmp_path, monkeypatch):
         "commit": "abc123", "tracked_files_changed": False}
 
 
-def test_a_new_version_with_equal_sets_stops_step_6(tmp_path, monkeypatch):
+def test_a_new_version_is_recorded_and_measured_by_step_6(tmp_path, monkeypatch):
+    # a new cut records what moved since the previous pin (changes.json)
+    # and goes on to measure the previous pin's rows on its sets
     import datetime as dt
     import json
     from checkpoint import steps as S
@@ -829,7 +831,13 @@ def test_a_new_version_with_equal_sets_stops_step_6(tmp_path, monkeypatch):
     ctx = S.Context(ckpt=ck, mode="run", log=lambda *_: None,
                     previous_pin=tmp_path / "pin",
                     registry=Registry(sources={"panel": src}, private_loaded=True))
-    with pytest.raises(S.NeedsPerson, match="1 source"):
+    class Measuring(Exception):
+        pass
+
+    def placed(src, dest, sha256=None):
+        raise Measuring(dest.name)
+    monkeypatch.setattr(S, "place", placed)
+    with pytest.raises(Measuring, match="universe.parquet"):
         S.step_measure(ctx)
     assert json.loads(ck.path("changes.json").read_text())["versions"] == {
         "panel": {"before": "1", "now": "2"}}

@@ -11,13 +11,22 @@ against each other by the enforcer, and a drifted source breaks the build
 rather than the semantics.
 
 Cross-checks carried by the build (all hard errors):
-- every derived set matches its recorded sha256 / pinned count;
+- every derived set matches the sha256s and the count its own meta records
+  (the record the census ingest or the checkpoint's derive step wrote
+  beside it);
 - every detector's vocabulary is contained in the pinned universe —
   except WordNet's newly-visible exception lemmas, which are reported and
   committed as intake candidates (they are wordnet-attested, hence
-  redistributable);
+  redistributable). A checkpoint (research/pin_sources.py) measures a
+  previous pin's rows again, so a string a source lists now that no row
+  holds is a candidate for a later version: it is counted per detector
+  (`outside_rows`), not refused;
 - the twelve detector columns reproduce the EOL evidence matrix's
-  per-detector totals digit-for-digit on the shared 9,787,841-word frame.
+  per-detector totals digit-for-digit on the shared 9,787,841-word frame,
+  for every detector whose set was derived from the same input file as the
+  EOL's (the 2 metas' artifact sha256s). A detector read from another
+  input (a later version of its source) has its 2 totals recorded and
+  marked not comparable.
 
 Run:  python -m research.evidence.build_evidence
 """
@@ -29,7 +38,8 @@ import sys
 from pathlib import Path
 
 from ceol.grammar import CENSUS_CLASSES
-from ceol.ingest.common import DERIVED_DIR, EOL_REPO, sha256_file
+from ceol.ingest.common import (DERIVED_DIR, EOL_REPO, recorded_sha256,
+                               sha256_file)
 from research.universe import repin
 from ceol.ingest.evidence_sources import (EOL_DERIVED_PINS, SCOWL_TIERS_TSV,
                                           read_eol_derived)
@@ -76,13 +86,93 @@ BLINDNESS_ACCOUNTS = {
     "scowl": {"hyphenated", "ligature"},
 }
 
-#: Expected set sizes (census.json record counts; EOL manifest pins for
-#: the Scrabble lists live in EOL_DERIVED_PINS).
-EXPECTED_TOTALS = {
-    "wiktionary_english": 831973, "wordnet": 82732, "web2": 234456,
-    "web2a": 31213, "hunspell_en_US": 121252, "hunspell_en_GB": 262413,
-    "hunspell_en_CA": 120947, "hunspell_en_AU": 121490, "scowl": 518438,
-}
+#: The census sets held to their metas (the word lists the EOL derives,
+#: read by read_eol_derived, are held to theirs there).
+RECORDED_SETS = ("wiktionary_english", "wordnet", "web2", "web2a",
+                 "hunspell_en_US", "hunspell_en_GB", "hunspell_en_CA",
+                 "hunspell_en_AU", "scowl", "wiktionary_titles", "wordfreq")
+#: the space census's record of the English Wiktionary extraction, which
+#: names the sha256 of its full list of English entries
+WIKTIONARY_CENSUS = REPO.parent / "reference" / "research" / "space_census" / \
+    "wiktionary_census.json"
+#: The detectors whose set is the EOL's own derived list (read_eol_derived).
+EOL_LISTS = ("enable1", "sowpods_legacy", "nwl2023", "csw21")
+EOL_DERIVED = EOL_REPO / ".cache" / "sources" / "derived"
+
+
+def _meta(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def check_recorded(src: str, words: set[str]) -> int:
+    """A census set against its meta: each file's sha256 and the set's
+    size. The meta is the pin's record of the set (C1; a checkpoint's
+    derive step writes its own)."""
+    meta = _meta(DERIVED_DIR / f"{src}.meta.json")
+    if src == "wiktionary_english":
+        # the full list of English entries, which the build reads: its
+        # sha256 is in a checkpoint's meta, else in the census record
+        full = meta.get("english_all_sha256") or json.loads(
+            WIKTIONARY_CENSUS.read_text(encoding="utf-8")
+        )["anchor"]["english_all"]["sha256"]
+        files = {"wiktionary_english.txt": meta["derived_sha256"],
+                 "wiktionary_english_all.txt": full}
+        want = meta["english_entries_all"]
+    else:
+        files = {f"{src}.txt": meta["derived_sha256"],
+                 f"{src}_plain.txt": meta["plain_sha256"]}
+        want = meta["record_count"] + meta["plain_az"]
+    for name, sha in files.items():
+        if sha256_file(DERIVED_DIR / name) != sha:
+            raise RuntimeError(f"{name}: its sha256 is not the one its meta "
+                               "records")
+    if len(words) != want:
+        raise RuntimeError(f"{src}: {len(words):,} words != recorded {want:,}")
+    return want
+
+
+def same_input(src: str) -> bool:
+    """Whether this build's set of `src` was derived from the input file the
+    EOL's evidence matrix measured: the 2 metas name the same artifact (and,
+    for a hunspell dictionary, the same .aff). For a list the EOL derives,
+    whether the list read is the one its meta records. A meta that is absent
+    or names no artifact raises: only a recorded difference answers no."""
+    eol_meta_path = EOL_DERIVED / f"{src}.meta.json"
+    if not eol_meta_path.exists():
+        raise RuntimeError(f"{src}: the EOL has no meta for it, so its input "
+                           "cannot be compared")
+    eol = _meta(eol_meta_path)
+    if src in EOL_LISTS:
+        # a checkpoint derives these lists itself, and its meta beside each
+        # names the EOL's derived sha256 it stands in for (never its own)
+        key = "openlist_derived_sha256" \
+            if eol.get("derived_by") == "checkpoint.derive" else "derived_sha256"
+        want = recorded_sha256(eol, key, src)
+        return sha256_file(EOL_DERIVED / f"{src}.txt") == want
+    mine = _meta(DERIVED_DIR / f"{src}.meta.json")
+    keys = ("artifact_sha256", "aff_sha256") if src.startswith("hunspell_") \
+        else ("artifact_sha256",)
+    # only a recorded difference makes a detector not comparable
+    pairs = [(recorded_sha256(mine, k, src), recorded_sha256(eol, k, f"the "
+              f"EOL's {src}")) for k in keys]
+    if screened_out(mine):
+        return False                  # the same dump, less the screened keys
+    return all(a == b for a, b in pairs)
+
+
+def screened_out(meta: dict) -> bool:
+    """Whether a checkpoint's Wiktionary screens left entries out of the
+    set (its pending entries and the maintainer's keys)."""
+    screens = meta.get("screens") or {}
+    return bool(screens.get("maturity", {}).get("pending") or
+                screens.get("maintainer", {}).get("keys_left"))
+
+
+def in_checkpoint() -> bool:
+    """A checkpoint measures a previous pin's rows again
+    (research/pin_sources.py)."""
+    from research import pin_sources
+    return pin_sources.checkpoint() is not None
 
 
 def _read_lines(path: Path) -> set[str]:
@@ -117,10 +207,9 @@ def load_sources() -> tuple[dict[str, set[str]], dict[str, set[str]], dict]:
     scowl_set = (_read_lines(DERIVED_DIR / "scowl.txt")
                  | _read_lines(DERIVED_DIR / "scowl_plain.txt"))
 
-    for src, want in EXPECTED_TOTALS.items():
-        got = len(scowl_set) if src == "scowl" else len(sets[src])
-        if got != want:
-            raise RuntimeError(f"{src}: {got:,} words != expected {want:,}")
+    for src in RECORDED_SETS:
+        if src in sets or src == "scowl":
+            check_recorded(src, scowl_set if src == "scowl" else sets[src])
 
     applicability: dict[str, list[str]] = {}
     measured: dict[str, dict[str, int]] = {}
@@ -145,6 +234,7 @@ def load_sources() -> tuple[dict[str, set[str]], dict[str, set[str]], dict]:
 
     screen = (_read_lines(DERIVED_DIR / "wiktionary_titles.txt")
               | _read_lines(DERIVED_DIR / "wiktionary_titles_plain.txt"))
+    check_recorded("wiktionary_titles", screen)
     return sets, {"scowl": scowl_set, "screen": screen}, {
         "applicability": applicability, "measured_classes": measured}
 
@@ -177,21 +267,27 @@ def build() -> dict:
     left = repin.left_strings()
     if left & universe_words:
         raise RuntimeError("a string the re-pin removed is in the pin")
+    checkpoint = in_checkpoint()
     beyond: dict[str, set[str]] = {}
     listed_left: set[str] = set()
+    outside_rows: dict[str, int] = {}
     for src in DETECTORS:
         out = sets[src] - universe_words
         listed_left |= out & left
         out -= left
         if src == "wordnet":
             beyond[src] = out
+        elif out and checkpoint:
+            outside_rows[src] = len(out)      # candidates; never named
         elif out:
             raise RuntimeError(f"{src}: {len(out):,} words outside the "
                                f"pinned universe: {sorted(out)[:5]}")
     scowl_out = scowl_set - universe_words
     listed_left |= scowl_out & left
     scowl_out -= left
-    if scowl_out:
+    if scowl_out and checkpoint:
+        outside_rows["scowl"] = len(scowl_out)
+    elif scowl_out:
         raise RuntimeError(f"scowl: {len(scowl_out):,} outside the universe")
     wordnet_beyond = sorted(beyond["wordnet"])
     with open(EVIDENCE_DIR / "wordnet_beyond_frame.txt", "w",
@@ -246,6 +342,15 @@ def build() -> dict:
         eol_total = pc.sum(eol_table.column(src)).as_py()
         mine = len(sets[src] & eol_words)
         reproduction[src] = {"eol": int(eol_total), "ceol_on_frame": mine}
+        if not same_input(src):
+            if not checkpoint:
+                # a reproduction reads the EOL's own inputs, every one
+                raise RuntimeError(f"{src}: not the input the EOL's evidence "
+                                   "matrix read, by the 2 metas")
+            # a later version of the source than the EOL measured: the 2
+            # totals are recorded, and differ by what the source changed
+            reproduction[src]["comparable"] = False
+            continue
         if int(eol_total) != mine:
             raise RuntimeError(f"EOL reproduction FAILED for {src}: "
                                f"{eol_total:,} != {mine:,}")
@@ -273,6 +378,7 @@ def build() -> dict:
         "ceol_surplus_from_wider_inclusion": ceol_on_frame - eol_map_on_frame,
     }
     if int(eol_tier_nonzero) != eol_map_on_frame:
+        # the EOL's own tier map against its own frame: no CEOL set enters
         raise RuntimeError("EOL reproduction FAILED for scowl_tier")
     del eol_tiermap_words
     del eol_words, eol_table
@@ -280,6 +386,7 @@ def build() -> dict:
     # -- SR2 analogue -------------------------------------------------------
     wordfreq_full = (_read_lines(DERIVED_DIR / "wordfreq.txt")
                      | _read_lines(DERIVED_DIR / "wordfreq_plain.txt"))
+    check_recorded("wordfreq", wordfreq_full)
     no_corpus = np.fromiter((w not in wordfreq_full for w in words),
                             dtype=bool, count=n)
     binary_zero = np.ones(n, dtype=bool)
@@ -325,6 +432,8 @@ def build() -> dict:
         "binary_pattern_count": patterns,
         "wordnet_beyond_frame": len(wordnet_beyond),
         "listed_left_by_repin": len(listed_left),
+        **({"outside_rows": dict(sorted(outside_rows.items()))}
+           if checkpoint else {}),
         "screen_hits": int(screen_col.sum()),
         "artifacts": {
             "evidence_parquet_sha256": sha256_file(out_path),
@@ -357,7 +466,12 @@ def main() -> int:
     print(f"[evidence] {ev['universe_rows']:,} rows × {len(ev['detectors'])} "
           f"binary detectors + tier + screen; {ev['binary_pattern_count']:,} "
           "distinct binary patterns")
-    print(f"[evidence] EOL reproduction: all shared-frame totals exact")
+    held = [k for k, v in ev["eol_reproduction"].items()
+            if isinstance(v, dict) and v.get("comparable", True)]
+    moved = [k for k, v in ev["eol_reproduction"].items()
+             if isinstance(v, dict) and not v.get("comparable", True)]
+    print(f"[evidence] EOL reproduction: {len(held)} shared-frame totals "
+          f"exact; {len(moved)} not comparable (another input)")
     print(f"[evidence] SR2 reading A {ev['sr2']['reading_a_pct']}% | "
           f"reading-B upper bound {ev['sr2']['reading_b_upper_pct']}% "
           f"(bar 50%)")

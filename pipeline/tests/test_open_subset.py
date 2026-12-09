@@ -108,7 +108,7 @@ def test_the_independent_rule_agrees_with_the_projection():
 def test_notices_carry_the_versions_texts_unchanged():
     version = (O.RELEASE_DIR / "NOTICES_v1.0.md").read_text(encoding="utf-8")
     text, carried = O.notices(version)
-    assert [c["section"] for c in carried] == [s["heading"][3:] for s in O.NOTICE_SECTIONS]
+    assert [c["section"] for c in carried] == [s["heading"][3:] for s in O.notice_sections()]
     blocks = O.verbatim_blocks(version)
     assert all(b in blocks for b in O.verbatim_blocks(text))
     for field in ("wikt_title_screen", "wikt_title_any", "scowl_tier", "zipf_resid", "eol:"):

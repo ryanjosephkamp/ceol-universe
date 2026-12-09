@@ -60,6 +60,11 @@ PINS = {
 #: wordfreq is pinned by package version (EOL manifest: 3.1.1), not URL.
 WORDFREQ_VERSION_PIN = "3.1.1"
 
+#: SCOWL's archive, by the name it is pinned under; it unpacks to a folder
+#: of the same name without `.tar.gz`. A checkpoint sets the name of the
+#: version it reads, as it sets PINS.
+SCOWL_ARCHIVE = "scowl-2020.12.07.tar.gz"
+
 
 def _finish(census: SourceCensus, *, meta: dict) -> dict:
     """Persist the exception candidates (the census deliverable) AND the
@@ -130,25 +135,37 @@ def ingest_wordfreq() -> dict:
 #: (exclusive-acronym territory), proper-names (exclusive-proper territory),
 #: special-hacker and special-roman-numerals (not natural-language vocab).
 SCOWL_SUBCATS = ("words", "contractions")
-SCOWL_FILE = re.compile(
-    r"scowl-2020\.12\.07/final/([a-z_0-9]+)-(words|contractions|abbreviations"
-    r"|proper-names|upper)\.(\d+)$")
-SCOWL_SPECIAL = re.compile(r"scowl-2020\.12\.07/final/special-[a-z-]+\.\d+$")
+
+
+def scowl_patterns() -> tuple[re.Pattern, re.Pattern]:
+    """The member patterns of the pinned archive's `final/` folder: its
+    word lists by category, subcategory, and size, and its special lists."""
+    folder = re.escape(SCOWL_ARCHIVE.removesuffix(".tar.gz"))
+    return (re.compile(folder + r"/final/([a-z_0-9]+)-(words|contractions"
+                       r"|abbreviations|proper-names|upper)\.(\d+)$"),
+            re.compile(folder + r"/final/special-[a-z-]+\.\d+$"))
+
+
+def scowl_archive() -> Path:
+    """The pinned SCOWL archive, held to its sha256."""
+    url, sha, eol_rel = PINS["scowl"]
+    return resolve_artifact(SCOWL_ARCHIVE, url=url, sha256=sha,
+                            eol_relative=eol_rel)
 
 
 def ingest_scowl() -> dict:
-    url, sha, eol_rel = PINS["scowl"]
-    path = resolve_artifact("scowl-2020.12.07.tar.gz", url=url, sha256=sha,
-                            eol_relative=eol_rel)
+    url, sha, _ = PINS["scowl"]
+    path = scowl_archive()
+    scowl_file, scowl_special = scowl_patterns()
     census = SourceCensus("scowl")
     included: list[str] = []
     excluded: dict[str, int] = {}
     with tarfile.open(path, "r:gz") as tar:
         for member in tar.getmembers():
-            if SCOWL_SPECIAL.match(member.name):
+            if scowl_special.match(member.name):
                 excluded["special"] = excluded.get("special", 0) + 1
                 continue
-            m = SCOWL_FILE.match(member.name)
+            m = scowl_file.match(member.name)
             if not m:
                 continue
             subcat = m.group(2)
@@ -163,6 +180,9 @@ def ingest_scowl() -> dict:
             for line in io.TextIOWrapper(fh, encoding="latin-1"):
                 if line.strip():
                     census.add(line.strip())
+    if not included:
+        raise RuntimeError(f"{SCOWL_ARCHIVE}: no word list under its "
+                           "final/ folder")
     return _finish(census, meta={
         "artifact_sha256": sha, "url": url,
         "files_included": sorted(included),

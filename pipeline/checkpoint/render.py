@@ -67,6 +67,28 @@ def rows_left(ctx) -> dict[str, int]:
     return {k: v for k, v in out.items() if v}
 
 
+def held_back_moves(ctx) -> dict[str, dict[str, int]]:
+    """For each release, the rows the previous pin's public version shipped
+    and this one holds back, and the rows it held back that this one ships
+    (counts only). Either move, published beside the previous version,
+    shows which strings only a withheld list or channel lists."""
+    import pyarrow.parquet as pq
+    out = {}
+    for version in ("v1.0", "v2.1"):
+        name = f"ceol-universe-{version}.held-back.parquet"
+        prev = ctx.previous_pin and Path(ctx.previous_pin) / "release" / name
+        now = ctx.ws.data / "release" / name
+        if not prev or not prev.exists() or not now.exists():
+            continue
+        before = set(pq.read_table(prev, columns=["word"])["word"].to_pylist())
+        after = set(pq.read_table(now, columns=["word"])["word"].to_pylist())
+        moves = {"newly held back": len(after - before),
+                 "newly shipped": len(before - after)}
+        if any(moves.values()):
+            out[version] = moves
+    return out
+
+
 def changelog(ctx) -> str:
     history = _maybe(ctx.ckpt.path("history.json"))
     first = ctx.previous_history is None
@@ -113,6 +135,10 @@ def review(ctx, needs: dict) -> str:
                       f"{k['keys_left']:,} keys not counted.", ""]
         else:
             lines += [f"- Not applied: {screens.get('reason', '')}.", ""]
+    changes = _maybe(ctx.ckpt.path("changes.json"))
+    if changes:
+        lines += ["## What moved since the previous pin", ""]
+        lines += moved_lines(ctx, changes) + [""]
     if measured.get("candidates") is not None:
         lines += ["## Candidates", "",
                   f"{measured['candidates']:,} strings a published source "
@@ -134,6 +160,26 @@ def review(ctx, needs: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def moved_lines(ctx, changes: dict) -> list[str]:
+    """The sources at a new version (the published ones by name, any other
+    by count) and the number of derived sets that differ from the previous
+    pin's."""
+    published = {s.id for s in ctx.registry if not s.withheld} \
+        if ctx.registry is not None else set()
+    out = []
+    for sid, v in sorted(changes.get("versions", {}).items()):
+        if sid in published:
+            out.append(f"- {sid}: version {v['before']} at the previous pin, "
+                       f"{v['now']} now.")
+    hidden = sum(1 for sid in changes.get("versions", {})
+                 if sid not in published)
+    if hidden:
+        out.append(f"- {hidden} withheld source(s) at a new version.")
+    out.append(f"- {len(changes.get('sets', {}))} derived set(s) differ from "
+               "the previous pin's (changes.json).")
+    return out
+
+
 def needs_person(ctx) -> dict:
     """What the command leaves to a person (PLAN §8)."""
     from . import archive as archive_mod
@@ -151,10 +197,10 @@ def needs_person(ctx) -> dict:
            for s in resolved.get("sources", [])):
         items.append("A tournament list may have a new edition: a person "
                      "decides (it would be withheld in any case).")
-    withheld = {s.id for s in ctx.registry if s.withheld} \
+    published = {s.id for s in ctx.registry if not s.withheld} \
         if ctx.registry is not None else set()
     for s in resolved.get("sources", []):
-        if s["source"] in withheld:
+        if s["source"] not in published:
             continue                      # named by count only
         if not s.get("unchanged") and s.get("files"):
             items.append(f"Read {s['source']}'s license for version "
@@ -166,13 +212,73 @@ def needs_person(ctx) -> dict:
             if pending:
                 items.append(f"Mount `{root.name}` and run `make archive-sync`: "
                              f"{len(pending)} file(s) wait for it.")
+    changes = _maybe(ctx.ckpt.path("changes.json"))
+    if changes.get("sets") or changes.get("versions"):
+        items.append("Name the version this checkpoint's release becomes "
+                     "(docs/UPKEEP.md §8): its folders keep the names of the "
+                     "versions they extend (v2.1 and v1.0).")
+    if ctx.mode == "run":
+        for version, moves in held_back_moves(ctx).items():
+            items.append(
+                f"{version}: {moves['newly held back']:,} row(s) the previous "
+                f"public version shipped are held back, and "
+                f"{moves['newly shipped']:,} it held back ship. Published "
+                "beside the previous version, either shows which strings only "
+                "a withheld list or channel lists; a person decides before "
+                "any release (docs/UPKEEP.md §3: a source dropping a string "
+                "never removes a row).")
     measured = _maybe(ctx.ckpt.path("measure.json"))
     if measured.get("candidates"):
         items.append(f"{measured['candidates']:,} candidate strings: whether to "
                      "build a new universe version that admits them.")
+    if ctx.mode == "run" and any(not s.get("unchanged")
+                                 for s in resolved.get("sources", [])):
+        items.append("Append the new pins in REGISTRY.draft.toml to "
+                     "registry/sources.toml (and private/withheld.draft.toml, "
+                     "where it exists, to the private overlay) and commit them, "
+                     "so the next cut compares with this one and its maturity "
+                     "rule can read this cut's dump.")
     items.append("Every outward step: the Hugging Face upload, the card, the "
                  "site, and the DOI. The command publishes nothing.")
     return {"items": items}
+
+
+def registry_drafts(ctx) -> dict[str, str]:
+    """The registry's new pins for each source this cut read at a new
+    version, in the registry's own layout: the published sources' for
+    `registry/sources.toml`, the withheld sources' for the private overlay.
+    A person appends them, so that the next cut compares with this one and
+    its maturity rule can read this cut's dump."""
+    import datetime as dt
+    from .registry import Pin, PinFile, pin_toml
+    resolved = {s["source"]: s for s in
+                _maybe(ctx.ckpt.path("resolved.json")).get("sources", [])}
+    fetched = _maybe(ctx.ckpt.path("fetch.json")).get("files", [])
+    archived = _maybe(ctx.ckpt.path("done", "03-archive.json")).get("finished")
+    blocks = {"published": [], "withheld": []}
+    for sid in sorted({f["source"] for f in fetched}):
+        item = resolved.get(sid, {})
+        if item.get("unchanged") or ctx.registry is None or sid not in \
+                {s.id for s in ctx.registry}:
+            continue
+        files = [f for f in fetched if f["source"] == sid]
+        release = item.get("release_date")
+        pin = Pin(version=item["version"],
+                  release_date=dt.date.fromisoformat(release) if release else None,
+                  retrieved=min(dt.date.fromisoformat(f["retrieved"]) for f in files),
+                  archived=dt.date.fromisoformat(archived[:10]) if archived else None,
+                  checkpoint=ctx.ckpt.cut,
+                  files=tuple(PinFile(name=f["name"], sha256=f["sha256"],
+                                      bytes=f["bytes"], role=f.get("role"),
+                                      provider_checksum=f.get("provider_checksum"),
+                                      url=f.get("url"),
+                                      archive_path=f.get("archive_path"))
+                              for f in files))
+        kind = "withheld" if ctx.registry[sid].withheld else "published"
+        blocks[kind].append(pin_toml(sid, pin))
+    head = (f"# The pins of the checkpoint of {ctx.ckpt.cut.isoformat()}: append "
+            "each block after its source's last pin.\n\n")
+    return {k: head + "\n".join(v) for k, v in blocks.items() if v}
 
 
 def render_all(ctx) -> list[Path]:
@@ -181,4 +287,13 @@ def render_all(ctx) -> list[Path]:
     log.write_text(changelog(ctx), encoding="utf-8")
     rev = ctx.ckpt.path("REVIEW.md")
     rev.write_text(review(ctx, needs), encoding="utf-8")
-    return [log, rev]
+    out = [log, rev]
+    if ctx.mode == "run":
+        drafts = registry_drafts(ctx)
+        places = {"published": ctx.ckpt.path("REGISTRY.draft.toml"),
+                  "withheld": ctx.ckpt.path("private", "withheld.draft.toml")}
+        for kind, text in drafts.items():
+            places[kind].parent.mkdir(parents=True, exist_ok=True)
+            places[kind].write_text(text, encoding="utf-8")
+            out.append(places[kind])
+    return out

@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import bz2
+import hashlib
 import re
 import sys
 import time
@@ -236,6 +237,10 @@ def write(ex: Extraction, out_dir: Path, *, artifact_sha256: str, url: str,
         meta["input"] = input_meta
     if screens:
         meta["screens"] = screens
+        # the full list's sha256, which the evidence build holds it to (the
+        # pin's is in the space census record)
+        meta["english_all_sha256"] = hashlib.sha256("".join(
+            w + "\n" for w in sorted(single)).encode("utf-8")).hexdigest()
     meta = write_derived("wiktionary_english", census.words, meta=meta,
                          out_dir=out_dir)
     for name, words in (("wiktionary_english_all.txt", single),

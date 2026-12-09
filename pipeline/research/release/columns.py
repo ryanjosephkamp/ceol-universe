@@ -11,6 +11,12 @@ No figure is stated here: counts belong to the calculator.
 
 from __future__ import annotations
 
+from research import pin_sources as _pins
+
+#: the versions the descriptions name: the pin's (research/pin_sources.py)
+_WORDFREQ = _pins.version("wordfreq")
+_WIKTIONARY_DUMP = _pins.source("wiktionary_english")["release_date"]
+
 #: A column: its name, its Arrow type, what it holds, what a null means.
 #: A group entry names several columns that share a meaning.
 Column = tuple[str, str, str, str]
@@ -156,7 +162,7 @@ PROVENANCE: tuple[Column, ...] = (
      "re-stream (C-011)",
      "null on spaced rows, which the corpora do not measure"),
     ("wordfreq_scored", "bool",
-     "wordfreq 3.1.1 scores the string",
+     f"wordfreq {_WORDFREQ} scores the string",
      "null on spaced rows, which the corpora do not measure"),
     ("wikt_title_any", "bool",
      "some language's Wiktionary has a page titled with the string: a "
@@ -193,7 +199,7 @@ PANEL_SETS: tuple[str, ...] = DETECTORS + ("scowl",)
 _DETECTOR_SOURCES = {
     "wordnet": "WordNet 3.0's lemmas, re-derived under the CEOL grammar",
     "wiktionary_english": "Wiktionary pages with an English section "
-                          "(the 2026-08-04 dump)",
+                          f"(the {_WIKTIONARY_DUMP} dump)",
     "web2": "Webster's Second International (1934), the system word list",
     "web2a": "web2's supplemental list of hyphenated terms and phrases",
     "hunspell_en_US": "the LibreOffice hunspell en_US dictionary, expanded",
@@ -298,7 +304,7 @@ FEATURES: tuple[Column, ...] = (
      "at that rank",
      "NaN where the string is not a 1-gram type"),
     ("wordfreq_zipf", "float",
-     "the wordfreq 3.1.1 Zipf frequency (English) where wordfreq's list "
+     f"the wordfreq {_WORDFREQ} Zipf frequency (English) where wordfreq's list "
      "holds the string",
      "NaN elsewhere, and on every hyphenated string (C-010: wordfreq is "
      "hyphen-blind)"),

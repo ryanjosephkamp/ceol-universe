@@ -41,6 +41,7 @@ is the string's own hash.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import json
 import re
@@ -49,6 +50,7 @@ from pathlib import Path
 from string import Template
 
 from ceol.ingest.common import sha256_file
+from research import pin_sources
 
 REPO = Path(__file__).resolve().parents[2]
 RELEASE_DIR = REPO / "research" / "release"
@@ -56,7 +58,15 @@ DATA_RELEASE = REPO / "data" / "release"
 
 VERSION = "v1.0"
 DATASET = "ryanjosephkamp/ceol-universe-open"
+#: the day version 1.0 was built; a checkpoint's build states its cut date
 BUILT_ON = "2026-11-25"
+
+
+def built_on() -> str:
+    """The date the subset's record and card state: a checkpoint's cut
+    date, else BUILT_ON (research/pin_sources.py)."""
+    cut = pin_sources.checkpoint()
+    return cut.isoformat() if cut else BUILT_ON
 
 #: The subset's canary: a UUID generated once by uuid.uuid4() on
 #: 2026-11-25 for this dataset's documentation. Never regenerated.
@@ -482,54 +492,76 @@ def counts(t, config: dict) -> dict:
 #: version's lead-in (which names the version's fields) and the subset's.
 #: Everything after the lead-in is carried verbatim, but for the
 #: paragraph each `drop` names.
-NOTICE_SECTIONS = (
-    {"heading": "## The English Wiktionary",
-     "lead": ("The fields `wiktionary_english`, `wikt_title_screen`, "
-              "`wikt_title_any`, `wk_proper_noun`, and `wk_flags`, and the "
-              "listing of the spaced rows, are derived from the English "
-              "Wiktionary's pages-articles dump and all-titles list of the "
-              "run of August 1, 2026 (https://dumps.wikimedia.org/enwiktionary/)."),
-     "new": ("The fields `wiktionary_english`, `wk_proper_noun`, and "
-             "`wk_flags`, the name `wiktionary_english` in `listed_by`, and "
-             "the listing of the multiword rows, are derived from the "
-             "English Wiktionary's pages-articles dump of August 2026 (the "
-             "file with sha256 `a0db4eeaea5e6b9940e21ea143eaecf93195610888d345333ae560b9a15527d1`; "
-             "https://dumps.wikimedia.org/enwiktionary/)."),
-     "drop": "The channel label `eol:dictionary-api:free-dictionary`"},
-    {"heading": "## WordNet 3.0 (Princeton University)",
-     "lead": ("The fields `wordnet`, `wn_instance`, and `wn_capitalized`, "
-              "and the listing of the spaced rows, are derived from WordNet "
-              "3.0, as nltk distributes it."),
-     "new": ("The fields `wordnet`, `wn_instance`, and `wn_capitalized`, "
-             "the name `wordnet` in `listed_by`, and the listing of the "
-             "multiword rows, are derived from WordNet 3.0, as nltk "
-             "distributes it."),
-     "drop": None},
-    {"heading": "## SCOWL 2020.12.07 (Kevin Atkinson), and the en_US, en_CA, and en_AU hunspell dictionaries",
-     "lead": ("The field `scowl_tier` is derived from SCOWL 2020.12.07, and "
-              "the fields `hunspell_en_US`, `hunspell_en_CA`, and "
-              "`hunspell_en_AU` from the LibreOffice hunspell dictionaries, "
-              "whose READMEs state that they come directly from SCOWL and "
-              "are under SCOWL's copyright."),
-     "new": ("The field `scowl_size` (SCOWL's lists of sizes 10 to 70) is "
-             "derived from SCOWL 2020.12.07, and the fields "
-             "`hunspell_en_US`, `hunspell_en_CA`, and `hunspell_en_AU` from "
-             "the LibreOffice hunspell dictionaries, whose READMEs state "
-             "that they come directly from SCOWL and are under SCOWL's "
-             "copyright; with them, their names in `listed_by`."),
-     "drop": None},
-    {"heading": "## The Google Books Ngram corpus",
-     "lead": ("The `gb_` fields of the features config, `zipf_log10_rank`, "
-              "`zipf_resid`, and `gb_type` are aggregates per string of the "
-              "Google Books Ngram corpus, English 1-grams, version 20200217 "
-              "(googlebooks-eng-20200217; "
-              "https://storage.googleapis.com/books/ngrams/books/datasetsv3.html)."),
-     "new": ("The field `gb_type` is an aggregate per string of the Google "
-             "Books Ngram corpus, English 1-grams, version 20200217 "
-             "(googlebooks-eng-20200217; "
-             "https://storage.googleapis.com/books/ngrams/books/datasetsv3.html)."),
-     "drop": None},
-)
+def notice_sections() -> tuple[dict, ...]:
+    """The sections of the version's NOTICES the subset carries, each with
+    the version's lead-in (which names the version's fields) and the
+    subset's. The versions they name are the pin's (research/pin_sources.py),
+    as the version's NOTICES names them. Everything after the lead-in is
+    carried verbatim, but for the paragraph each `drop` names."""
+    from research.release import notices as N
+    scowl = pin_sources.version("scowl")
+    dump = pin_sources.wiktionary_dump()
+    month = pin_sources.month_year(pin_sources.run_date("wiktionary_english"))
+    spaced = pin_sources.spaced_rows()
+    if spaced["sha256"] == dump["sha256"]:
+        wiktionary = ("The fields `wiktionary_english`, `wk_proper_noun`, and "
+                      "`wk_flags`, the name `wiktionary_english` in `listed_by`, "
+                      "and the listing of the multiword rows, are derived from "
+                      f"the English Wiktionary's pages-articles dump of {month} "
+                      f"(the file with sha256 `{dump['sha256']}`; "
+                      "https://dumps.wikimedia.org/enwiktionary/).")
+    else:
+        # a checkpoint keeps the previous pin's multiword rows, with their
+        # fields (`wk_proper_noun` and `wk_flags` are set on them alone)
+        wiktionary = ("The field `wiktionary_english` and the name "
+                      "`wiktionary_english` in `listed_by` are derived from "
+                      f"the English Wiktionary's pages-articles dump of {month} "
+                      f"(the file with sha256 `{dump['sha256']}`), and the "
+                      "fields `wk_proper_noun` and `wk_flags`, and the listing "
+                      "of the multiword rows, from its pages-articles dump of "
+                      f"{pin_sources.month_year(pin_sources.spaced_run_date())} "
+                      f"(the file with sha256 `{spaced['sha256']}`; "
+                      "https://dumps.wikimedia.org/enwiktionary/).")
+    return (
+        {"heading": "## The English Wiktionary",
+         "lead": N.wiktionary_lead(),
+         "new": wiktionary,
+         "drop": "The channel label `eol:dictionary-api:free-dictionary`"},
+        {"heading": "## WordNet 3.0 (Princeton University)",
+         "lead": ("The fields `wordnet`, `wn_instance`, and `wn_capitalized`, "
+                  "and the listing of the spaced rows, are derived from WordNet "
+                  "3.0, as nltk distributes it."),
+         "new": ("The fields `wordnet`, `wn_instance`, and `wn_capitalized`, "
+                 "the name `wordnet` in `listed_by`, and the listing of the "
+                 "multiword rows, are derived from WordNet 3.0, as nltk "
+                 "distributes it."),
+         "drop": None},
+        {"heading": N.scowl_heading(),
+         "lead": (f"The field `scowl_tier` is derived from SCOWL {scowl}, and "
+                  "the fields `hunspell_en_US`, `hunspell_en_CA`, and "
+                  "`hunspell_en_AU` from the LibreOffice hunspell dictionaries, "
+                  "whose READMEs state that they come directly from SCOWL and "
+                  "are under SCOWL's copyright."),
+         "new": ("The field `scowl_size` (SCOWL's lists of sizes 10 to 70) is "
+                 f"derived from SCOWL {scowl}, and the fields "
+                 "`hunspell_en_US`, `hunspell_en_CA`, and `hunspell_en_AU` from "
+                 "the LibreOffice hunspell dictionaries, whose READMEs state "
+                 "that they come directly from SCOWL and are under SCOWL's "
+                 "copyright; with them, their names in `listed_by`."),
+         "drop": None},
+        {"heading": "## The Google Books Ngram corpus",
+         "lead": ("The `gb_` fields of the features config, `zipf_log10_rank`, "
+                  "`zipf_resid`, and `gb_type` are aggregates per string of the "
+                  "Google Books Ngram corpus, English 1-grams, version 20200217 "
+                  "(googlebooks-eng-20200217; "
+                  "https://storage.googleapis.com/books/ngrams/books/datasetsv3.html)."),
+         "new": ("The field `gb_type` is an aggregate per string of the Google "
+                 "Books Ngram corpus, English 1-grams, version 20200217 "
+                 "(googlebooks-eng-20200217; "
+                 "https://storage.googleapis.com/books/ngrams/books/datasetsv3.html)."),
+         "drop": None},
+    )
+
 
 NOTICES_PREAMBLE = """# NOTICES: the CEOL Universe, open subset, version 1.0
 
@@ -552,7 +584,7 @@ def notices(version_text: str) -> tuple[str, list[dict]]:
     have = sections(version_text)
     out = [NOTICES_PREAMBLE]
     carried = []
-    for s in NOTICE_SECTIONS:
+    for s in notice_sections():
         body = have.get(s["heading"])
         if body is None:
             raise OpenSubsetError(f"NOTICES: no section {s['heading']!r}")
@@ -578,12 +610,13 @@ def check_notices(version_text: str, subset_text: str) -> None:
     the same blocks in the same order, character for character (line ends
     and trailing spaces included)."""
     have, got = sections(version_text), sections(subset_text)
-    for s in NOTICE_SECTIONS:
+    wanted = notice_sections()
+    for s in wanted:
         old = verbatim_blocks(have[s["heading"]])
         new = verbatim_blocks(got.get(s["heading"], ""))
         if old != new:
             raise OpenSubsetError(f"NOTICES: {s['heading']!r}'s verbatim text is not the version's")
-    if set(got) != {s["heading"] for s in NOTICE_SECTIONS}:
+    if set(got) != {s["heading"] for s in wanted}:
         raise OpenSubsetError("NOTICES: a section outside the carried ones")
 
 
@@ -640,7 +673,8 @@ def card_values(rec: dict) -> dict[str, str]:
                c["sample"]["counts"])
     files = {x["config"]: x for x in rec["configs"]}
     v = {
-        "version": VERSION, "dataset": DATASET, "built_on": "November 25, 2026",
+        "version": VERSION, "dataset": DATASET,
+        "built_on": pin_sources.us_date(dt.date.fromisoformat(rec["built_on"])),
         "canary": CANARY,
         "universe_rows": fmt(rec["version"]["universe_rows"]),
         "universe_sha256": rec["version"]["universe_sha256"],
@@ -661,6 +695,11 @@ def card_values(rec: dict) -> dict[str, str]:
         "multi_wk_proper": fmt(o["multiword_true"]["wk_proper_noun"]),
         "multi_wn_instance": fmt(o["multiword_true"]["wn_instance"]),
         "wn_gap": fmt(rec["outside"]["wordnet_not_rows"]),
+        "others_gap": others_gap(rec["outside"]),
+        # the sources' versions, as the version's NOTICES names them
+        "wiktionary_dump": wiktionary_dumps(),
+        "scowl_archive": "the " + pin_sources.us_date(dt.date(
+            *map(int, pin_sources.version("scowl").split(".")))) + " archive",
         "left_out_listed": fmt(rec["version"]["listed_not_open"]),
         "scowl_zero_over70": fmt(rec["version"]["open_single_scowl_over_70"]),
     }
@@ -674,6 +713,30 @@ def card_values(rec: dict) -> dict[str, str]:
     v["notices_bytes"] = fmt(rec["documents"]["NOTICES.md"]["bytes"])
     v["notices_sha256"] = rec["documents"]["NOTICES.md"]["sha256"]
     return v
+
+
+def wiktionary_dumps() -> str:
+    """The Wiktionary dumps the card's table of sources names."""
+    run, spaced_run = (pin_sources.run_date("wiktionary_english"),
+                       pin_sources.spaced_run_date())
+    if pin_sources.spaced_rows()["sha256"] == \
+            pin_sources.wiktionary_dump()["sha256"]:
+        return ("the Wikimedia pages-articles dump of "
+                f"{pin_sources.month_year(run)}")
+    # 2 runs of one month are told apart by their dates
+    name = pin_sources.month_year if \
+        pin_sources.month_year(run) != pin_sources.month_year(spaced_run) \
+        else pin_sources.us_date
+    return (f"the Wikimedia pages-articles dumps of {name(run)}, and of "
+            f"{name(spaced_run)} for the multiword rows")
+
+
+def others_gap(outside: dict) -> str:
+    """How many strings the open lists other than WordNet hold that are not
+    rows, each counted once: none at the pin of November 14, 2026; a
+    checkpoint keeps the previous pin's rows, so a list can hold more."""
+    n = outside.get("others_not_rows", 0)
+    return "none" if n == 0 else f"{n:,} such strings"
 
 
 def render_card(rec: dict) -> str:
@@ -706,7 +769,7 @@ def build(out_dir: Path, write_files: bool = True) -> dict:
 
     rec = {"generated_by": "research/release/open_subset.py",
            "dataset": DATASET, "subset_of": f"ryanjosephkamp/ceol-universe {VERSION}",
-           "built_on": BUILT_ON, "canary": CANARY, "license": LICENSE,
+           "built_on": built_on(), "canary": CANARY, "license": LICENSE,
            "version": {"universe_rows": version.num_rows,
                        "universe_sha256": src["universe_sha256"],
                        "notices_sha256": src["notices_sha256"],
@@ -811,6 +874,7 @@ def outside_counts(version, allow_recorded: bool = False) -> dict:
         return {**json.loads(RECORD.read_text(encoding="utf-8"))["outside"], "source": "recorded"}
     words = set(version["word"].to_pylist())
     out = {}
+    others: set[str] = set()
     for name, fs in files.items():
         s = set()
         for f in fs:
@@ -820,16 +884,26 @@ def outside_counts(version, allow_recorded: bool = False) -> dict:
             with open(spaced / multi[name], encoding="utf-8") as fh:
                 s |= {json.loads(l)["key"] for l in fh if l.strip()}
         out[name] = len(s - words)
+        if name != "wordnet":
+            others |= s - words
     tiers = DERIVED_DIR / "scowl_tiers_ceol.tsv"
     with open(tiers, encoding="utf-8") as fh:
         sc = {l.split("\t")[0] for l in fh if 10 <= int(l.rstrip("\n").split("\t")[1]) <= SCOWL_MAX}
     out["scowl"] = len(sc - words)
-    if any(v for k, v in out.items() if k != "wordnet"):
+    others |= sc - words
+    if pin_sources.checkpoint() is None and \
+            any(v for k, v in out.items() if k != "wordnet"):
+        # a checkpoint keeps the previous pin's rows, and the card counts
+        # a list's new strings (others_gap)
         raise OpenSubsetError("an open list other than WordNet holds strings "
                               "outside the version; the card says none does")
-    return {"by_list": out, "wordnet_not_rows": out["wordnet"],
-            "note": "strings each open list holds under the CEOL grammar "
-                    "that are not rows of the version"}
+    result = {"by_list": out, "wordnet_not_rows": out["wordnet"],
+              "note": "strings each open list holds under the CEOL grammar "
+                      "that are not rows of the version"}
+    if pin_sources.checkpoint() is not None:
+        # the strings the other open lists hold that are not rows, each once
+        result["others_not_rows"] = len(others)
+    return result
 
 
 def rerender_card(out_dir: Path) -> dict:

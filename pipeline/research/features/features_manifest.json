@@ -117,5 +117,8 @@
     "pct": 8.45,
     "bar_pct": 50,
     "pass": true
+  },
+  "artifact": {
+    "sha256": "8bae1885d69383f2422fba918695e71340fcee24707c22862c3f21dbd75747fc"
   }
 }

@@ -12,8 +12,8 @@ a checkpoint rebuilds are listed in REBUILT and never carried.
 
 **The OpenList stand-in** (`inputs/english-openlist/`) links every entry of
 the OpenList's checkout (`CEOL_EOL_REPO`), read-only, except its derived word
-lists, which are the checkpoint's own derivations from the archived raw
-files. The evidence build reads them there.
+lists and their metas, which are the checkpoint's own derivations from the
+archived raw files. The evidence build reads them there.
 """
 
 from __future__ import annotations
@@ -71,7 +71,8 @@ def _link_children(src: Path, dest: Path, skip: str) -> None:
 def openlist_stand_in(eol_repo: Path, dest: Path) -> Path:
     """Links to the OpenList checkout, with a real folder at
     `.cache/sources/derived/` holding links to its derived files except the
-    lists this checkpoint derives, which `derive.py` writes there."""
+    lists this checkpoint derives and their metas, which `derive.py` writes
+    there."""
     eol_repo, dest = Path(eol_repo), Path(dest)
     if not eol_repo.is_dir():
         raise FileNotFoundError(f"{eol_repo}: the OpenList checkout "
@@ -82,8 +83,10 @@ def openlist_stand_in(eol_repo: Path, dest: Path) -> Path:
                    "derived")
     derived = dest / ".cache" / "sources" / "derived"
     derived.mkdir(parents=True, exist_ok=True)
+    own = {f"{sid}{suffix}" for sid in OWN_LISTS
+           for suffix in (".txt", ".meta.json")}
     for child in sorted((eol_repo / ".cache" / "sources" / "derived").iterdir()):
-        if child.stem in OWN_LISTS and child.suffix == ".txt":
+        if child.name in own:
             continue
         link = derived / child.name
         if not (link.is_symlink() or link.exists()):

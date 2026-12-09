@@ -224,6 +224,20 @@ def test_frozen_pinned_and_manual_sources_are_not_fetched():
         assert got["unchanged"] is True and got["files"] == []
 
 
+def test_a_backdated_cut_reads_the_pin_in_effect_on_its_date():
+    from checkpoint.registry import Pin
+    source = _source("example", "frozen")
+    source.pins = [Pin(version="1", retrieved=dt.date(2026, 8, 1),
+                       release_date=dt.date(2026, 8, 1)),
+                   Pin(version="2", retrieved=dt.date(2026, 12, 9),
+                       release_date=dt.date(2026, 12, 1),
+                       checkpoint=dt.date(2026, 12, 5))]
+    got = V.resolve_source(source, dt.date(2026, 11, 14), SavedPages({}))
+    assert (got["version"], got["release_date"]) == ("1", "2026-08-01")
+    got = V.resolve_source(source, dt.date(2026, 12, 5), SavedPages({}))
+    assert (got["version"], got["release_date"]) == ("2", "2026-12-01")
+
+
 # ---------------------------------------------------------------------------
 # The fetcher
 # ---------------------------------------------------------------------------
@@ -390,7 +404,8 @@ def _unchanged(tmp_path: Path, stated: str):
     src.pins = [Pin(version="1", retrieved=dt.date(2026, 8, 1), files=(
         PinFile(name="list.txt", sha256=hashlib.sha256(body).hexdigest(),
                 bytes=len(body), archive_path="lists/list.txt"),))]
-    resolved = {"sources": [{"source": "panel", "version": "1",
+    resolved = {"cut": "2026-12-06",
+                "sources": [{"source": "panel", "version": "1",
                              "unchanged": True, "files": [{
                                  "name": "list.txt",
                                  "url": "https://example.invalid/list.txt",
@@ -409,6 +424,48 @@ def test_a_version_republished_with_another_checksum_stops(tmp_path):
     with pytest.raises(F.FetchError, match="another checksum"):
         F.fetch_all(resolved, tmp_path / "b" / "raw", SavedPages({}), registry,
                     roots, log=lambda *_: None)
+
+
+def _new_version_held(tmp_path: Path, held: bytes, stated: bytes):
+    """A source at a new version whose file a root already holds at the
+    version's archive path, with the provider's checksum of `stated`."""
+    from checkpoint.archive import MANIFEST, Root
+    root = Root("mac", tmp_path / "mac", required=True)
+    (root.path / "dump" / "20261201").mkdir(parents=True)
+    (root.path / "dump" / "20261201" / "d.xml.bz2").write_bytes(held)
+    (root.path / MANIFEST).touch()
+    src = _source("panel", "wikimedia_run")
+    resolved = {"cut": "2026-12-06",
+                "sources": [{"source": "panel", "version": "20261201",
+                             "unchanged": False, "archive_dir": "dump/20261201",
+                             "files": [{
+                                 "name": "d.xml.bz2", "bytes": len(stated),
+                                 "url": "https://example.invalid/d.xml.bz2",
+                                 "provider_checksum": "sha1:" +
+                                 hashlib.sha1(stated).hexdigest()}]}]}
+    return resolved, {"panel": src}, [root]
+
+
+def test_a_new_version_a_root_already_holds_is_read_from_the_archive(tmp_path):
+    body = b"<mediawiki/>\n"
+    resolved, registry, roots = _new_version_held(tmp_path, body, body)
+    http = SavedPages({})                 # any download would fail
+    got = F.fetch_all(resolved, tmp_path / "raw", http, registry, roots,
+                      log=lambda *_: None)
+    item = got["files"][0]
+    assert item["archived_already"] is True and "path" not in item
+    assert item["sha256"] == hashlib.sha256(body).hexdigest()
+    assert item["archive_path"] == "dump/20261201/d.xml.bz2"
+    assert not (tmp_path / "raw").exists()
+
+
+def test_a_held_copy_that_is_not_the_provider_s_file_stops(tmp_path):
+    resolved, registry, roots = _new_version_held(tmp_path, b"old\n", b"new\n")
+    with pytest.raises(F.FetchError, match="never replaced"):
+        F.fetch_all(resolved, tmp_path / "raw", SavedPages({}), registry, roots,
+                    log=lambda *_: None)
+    assert (roots[0].path / "dump" / "20261201" / "d.xml.bz2").read_bytes() \
+        == b"old\n"
 
 
 

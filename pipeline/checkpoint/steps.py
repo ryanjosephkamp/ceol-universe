@@ -52,10 +52,11 @@ REPO_ROOT = registry_mod.REPO_ROOT
 MIN_FREE_BYTES = 12 * 10**9
 
 #: the census ingests and the file names they read under data/cache/raw/
+#: (None: the pinned file's own name, which the ingest is given)
 CENSUS_RAW = {
     "web2": {None: "web2"},
     "web2a": {None: "web2a"},
-    "scowl": {None: "scowl-2020.12.07.tar.gz"},
+    "scowl": {None: None},
     "wiktionary_titles": {None: "all-titles.gz"},
     "hunspell_en_US": {"dic": "en_US.dic", "aff": "en_US.aff"},
     "hunspell_en_GB": {"dic": "en_GB.dic", "aff": "en_GB.aff"},
@@ -476,10 +477,14 @@ def step_derive(ctx: Context) -> list[Path]:
         src = files[sid]["files"]
         for role, name in names.items():
             key = role if role else next(iter(src))
-            place(Path(src[key]["path"]), raw / name, src[key]["sha256"])
+            place(Path(src[key]["path"]), raw / (name or src[key]["name"]),
+                  src[key]["sha256"])
         main = src["dic"] if "dic" in src else next(iter(src.values()))
-        url = PINS[sid][0] if ctx.mode == "reproduce" else files[sid]["url"]
+        # a source at its pin's version keeps the pin's URL in its meta
+        url = PINS[sid][0] if ctx.mode == "reproduce" or \
+            not files[sid].get("url") else files[sid]["url"]
         pins_override[sid] = (url, main["sha256"], None)
+    scowl_archive = next(iter(files["scowl"]["files"].values()))["name"]
     # wordfreq: the archived wheel, ahead of any installed copy
     wf = next(iter(files["wordfreq"]["files"].values()))
     ws.unpack_wheel(Path(wf["path"]), wf["sha256"])
@@ -494,7 +499,12 @@ def step_derive(ctx: Context) -> list[Path]:
         src = next(iter(files[sid]["files"].values()))
         expect = files[sid].get("derived_sha256") or EOL_DERIVED_PINS[sid][0]
         lists[sid] = {"raw": src["path"], "out": str(lists_dir / f"{sid}.txt"),
-                      "derived_sha256": expect if ctx.mode == "reproduce" else None}
+                      "raw_sha256": src["sha256"],
+                      "derived_sha256": expect if ctx.mode == "reproduce" else None,
+                      # the EOL's own meta for the list this one stands in for
+                      "openlist_meta": str(Path(ctx.eol_repo) / ".cache" /
+                                           "sources" / "derived" /
+                                           f"{sid}.meta.json")}
     wk_files = files["wiktionary_english"]["files"]
     if "sha256sums" in wk_files:
         # a File Export: SHA256SUMS and every part placed side by side, each
@@ -510,6 +520,7 @@ def step_derive(ctx: Context) -> list[Path]:
                       if sid in files} | {
             "wiktionary_english": files["wiktionary_english"]["retrieved"]},
         "pins": pins_override,
+        "scowl_archive": scowl_archive,
         "wordfreq_version": files["wordfreq"]["version"],
         "lists": lists,
         "census": list(CENSUS),
@@ -521,6 +532,10 @@ def step_derive(ctx: Context) -> list[Path]:
     }
     plan_path = ctx.ckpt.path("derive_plan.json")
     write_json(plan_path, plan)
+    if ctx.mode == "run":
+        # the versions this cut reads, for the builds that name them
+        # (research/pin_sources.py); a reproduction's are the registry's
+        write_json(ws.data / "pin_sources.json", pin_sources_record(ctx))
     # the space census (the archived C-015 scripts) runs beside the census
     # in a reproduction: each streams its own copy of the dump, which it
     # deletes when done. A new cut keeps the previous pin's rows, so it
@@ -543,11 +558,58 @@ def step_derive(ctx: Context) -> list[Path]:
     outputs += [ws.data / "cache" / "wiktionary" / n for n in WIKTIONARY_FILES]
     outputs += [ws.data / "cache" / rel for rel in SPACE_CENSUS_FILES]
     outputs += [result]
-    outputs += [lists_dir / f"{sid}.txt" for sid in OWN_LISTS]
+    outputs += [lists_dir / f"{sid}{suffix}" for sid in OWN_LISTS
+                for suffix in (".txt", ".meta.json")]
+    if ctx.mode == "run":
+        outputs.append(ws.data / "pin_sources.json")
     missing = [str(p) for p in outputs if not p.exists()]
     if missing:
         raise StepError(f"step 4 did not write {missing}")
     return outputs
+
+
+def pin_sources_record(ctx: Context) -> dict:
+    """The record research/pin_sources.py reads: this cut's date and each
+    published source's version, release date, retrieval date, and files,
+    as the cut read them (resolved.json and fetch.json)."""
+    resolved = {item["source"]: item for item in
+                read_json(ctx.ckpt.path("resolved.json"))["sources"]}
+    fetched: dict[str, list[dict]] = {}
+    for item in read_json(ctx.ckpt.path("fetch.json"))["files"]:
+        fetched.setdefault(item["source"], []).append(item)
+    sources = {}
+    for source in ctx.registry:
+        if source.withheld or source.id not in resolved:
+            continue
+        item, pin = resolved[source.id], source.pin_on(ctx.ckpt.cut)
+        held = pin is not None and item.get("unchanged")
+        release = pin.release_date if held else None
+        entry = {"version": item["version"],
+                 "release_date": release.isoformat() if release
+                 else item.get("release_date"),
+                 "retrieved": pin.retrieved.isoformat() if held else None,
+                 "files": [{"name": f.name, "sha256": f.sha256, "role": f.role}
+                           for f in (pin.files if held else ())]}
+        if source.id in fetched:
+            files = fetched[source.id]
+            entry["retrieved"] = min(f["retrieved"] for f in files)
+            entry["files"] = [{"name": f["name"], "sha256": f["sha256"],
+                               "role": f.get("role")} for f in files]
+        sources[source.id] = entry
+    if "wiktionary_english" in sources:
+        # the spaced rows and their listing are the previous pin's (step 6
+        # carries its space census), so the run they were read from is too
+        sources["wiktionary_english"]["spaced_rows"] = previous_spaced_rows(ctx)
+    return {"checkpoint": ctx.ckpt.cut.isoformat(), "sources": sources}
+
+
+def previous_spaced_rows(ctx: Context) -> dict:
+    """The Wiktionary run the previous pin's spaced rows were derived from:
+    its own record's, where it was a checkpoint, else the pin of November
+    14, 2026's (research/pin_sources.py)."""
+    from research import pin_sources
+    previous = Path(ctx.previous_pin) / "pin_sources.json"
+    return pin_sources.spaced_rows(previous)
 
 
 def _start_space_census(ctx: Context, ws: Workspace, dump: Path, sha: str):
@@ -601,6 +663,9 @@ def step_measure(ctx: Context) -> list[Path]:
         raise StepError("the previous pin's Google Books aggregate is not the "
                         "one the committed features record names")
     if ctx.mode == "run":
+        # what moved since the previous pin, for the review: the builds
+        # hold each set to its own meta and name the versions this cut
+        # read (pin_sources.json), so a change is measured, not refused
         changes = set_changes(ws.data / "cache" / "derived",
                               Path(ctx.previous_pin) / "cache" / "derived")
         moved = version_changes(ctx)
@@ -608,16 +673,6 @@ def step_measure(ctx: Context) -> list[Path]:
         write_json(ctx.ckpt.path("changes.json"),
                    {"sets": changes, "versions": moved,
                     "candidates": len(found)})
-        if changes or moved:
-            raise NeedsPerson(
-                f"{len(changes)} derived set(s) differ from the previous pin's "
-                f"and {len(moved)} source(s) are at a new version "
-                "(changes.json). The evidence build and the layers after it "
-                "hold every set to the pin of November 14, 2026 (its sizes and "
-                "records), the release's notices and the subset's documents "
-                "name that pin's versions, and the spaced rows are carried "
-                "from the previous pin; building on new sets or versions is a "
-                "code change for a person before step 6 can run on this cut")
     # the rows: the previous pin's
     place(ctx.previous_pin / "universe.parquet", ws.data / "universe.parquet")
     ws.run("06-evidence", "research.evidence.build_evidence")
@@ -629,7 +684,13 @@ def step_measure(ctx: Context) -> list[Path]:
     if ctx.mode == "run":
         record["candidates"] = read_json(ctx.ckpt.path("changes.json"))["candidates"]
     write_json(rows, record)
-    return [out, rows]
+    # the evidence record and its companion, which step 8 checks the
+    # evidence table against
+    evidence = ws.work / "pipeline" / "research" / "evidence"
+    records = [evidence / "evidence.json", evidence / "wordnet_beyond_frame.txt"]
+    if ctx.mode == "run":
+        return [out, rows, ctx.ckpt.path("changes.json"), *records]
+    return [out, rows, *records]
 
 
 #: the derived files step 6's evidence build reads, compared with the
@@ -640,14 +701,25 @@ MEASURED_SETS = tuple(n for n in CENSUS_FILES if not n.endswith(".meta.json")) +
 
 
 def version_changes(ctx: Context) -> dict[str, dict]:
-    """Each source this cut reads at a version other than its pin's."""
+    """Each source this cut reads at a version other than the previous
+    pin's: a published source's version as the previous pin's own record
+    names it (research/pin_sources.py; the pin of November 14, 2026 where
+    it has none), a withheld source's as the registry's last pin does."""
+    from research import pin_sources
+    previous = pin_sources.record(Path(ctx.previous_pin) / "pin_sources.json")[
+        "sources"] if ctx.previous_pin is not None else {}
     out = {}
     for item in read_json(ctx.ckpt.path("resolved.json"))["sources"]:
-        if item.get("unchanged"):
+        sid = item["source"]
+        if sid in previous:
+            before = previous[sid]["version"]
+        elif item.get("unchanged"):
             continue
-        pin = ctx.registry[item["source"]].pin
-        out[item["source"]] = {"before": pin.version if pin else None,
-                               "now": item["version"]}
+        else:
+            pin = ctx.registry[sid].pin_on(ctx.ckpt.cut)
+            before = pin.version if pin else None
+        if before != item["version"]:
+            out[sid] = {"before": before, "now": item["version"]}
     return out
 
 
@@ -681,11 +753,13 @@ def set_changes(derived: Path, previous: Path) -> dict[str, dict]:
 
 
 def published_strings(ctx: Context, derived: Path) -> set[str]:
-    """Every string a published census source's derived sets list."""
+    """Every string a published census source's derived sets list. A screen
+    (the all-titles list of every language's entries) lists nothing; it is
+    a signal on rows (docs/UPKEEP.md §1)."""
     from .screens import english_keys, read_set
     out: set[str] = set()
     for sid in CENSUS:
-        if ctx.registry[sid].withheld:
+        if ctx.registry[sid].withheld or ctx.registry[sid].kind == "screen":
             continue
         out |= read_set(derived / f"{sid}.txt")
         out |= read_set(derived / f"{sid}_plain.txt")
@@ -750,6 +824,11 @@ def step_pin_release(ctx: Context) -> list[Path]:
                                 "measured; step 6 must run again on them")
     for version in RELEASES:
         rel = ws.data / "release" / f"ceol-universe-{version}"
+        if ctx.mode == "run":
+            # the version's NOTICES name the versions this cut read
+            # (pin_sources.json); a reproduction ships the committed file
+            ws.run(f"08-notices-{version}", "research.release.notices",
+                   "--version", version)
         # a folder a stopped run left is rebuilt, never read
         replace = ("--replace",) if rel.exists() else ()
         ws.run(f"08-release-{version}", "research.release.build_release",
@@ -763,6 +842,14 @@ def step_pin_release(ctx: Context) -> list[Path]:
            "--out", str(open_dir))
     outputs += sorted(p for p in open_dir.rglob("*") if p.is_file())
     outputs.append(_public_history(ctx, ws))
+    # the records the builds wrote beside their code, which later builds
+    # and the open subset read
+    records = {rec for _name, _module, rec, _keys in LAYERS} | {
+        "pipeline/research/features/features_manifest.json",
+        "pipeline/research/release/open_subset_v1.0.json"} | {
+        f"pipeline/research/release/release_{v}.json" for v in RELEASES}
+    outputs += sorted(ws.work / rec for rec in records
+                      if (ws.work / rec).exists())
     return outputs
 
 

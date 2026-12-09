@@ -5,7 +5,11 @@ md5 from SourceForge's feed, PyPI's sha256). A file whose bytes do not match
 is deleted and the step stops; nothing unverified is kept.
 
 A file a resolver reports unchanged is not fetched again: its pinned copy is
-re-hashed in the archive instead.
+re-hashed in the archive instead. A file of a new version that an archive
+root already holds at its archive path (archived by an earlier run, or by
+hand) is held to the provider's checksum and size there and read from the
+archive; a copy that differs stops the step, since an archived input is
+never replaced. Its retrieval date is the day that copy was written.
 """
 
 from __future__ import annotations
@@ -144,11 +148,12 @@ def fetch_all(resolved: dict, raw_dir: Path, http, registry, roots,
     """Every changed source's files into raw/<source>/<version>/; an
     unchanged source's pinned files re-hashed in a mounted root."""
     today = dt.date.today().isoformat()
+    cut = dt.date.fromisoformat(resolved["cut"])
     out = {"files": []}
     for item in resolved["sources"]:
         source = registry[item["source"]]
         if item.get("unchanged"):
-            pin = source.pin
+            pin = source.pin_on(cut)
             # the same version: the provider's checksums now must still be
             # the archived copy's (a file republished under one name stops)
             stated = {f["name"]: f.get("provider_checksum")
@@ -189,17 +194,72 @@ def fetch_all(resolved: dict, raw_dir: Path, http, registry, roots,
             continue
         folder = Path(raw_dir) / source.id / item["version"]
         for f in item["files"]:
-            got = fetch_one(http, f, folder, shown(source, f["name"]))
+            label = shown(source, f.get("name", ""))
+            archive_path = (f"{item['archive_dir']}/"
+                            f"{plain_name(f.get('name', ''), label)}")
+            held = held_copy(roots, archive_path)
+            if held is not None:
+                # this version's file is archived already (by an earlier
+                # run, or by hand): its bytes are held to the provider's
+                # checksum and read from the archive, not downloaded again
+                got = verify_held(held, f, label)
+                out["files"].append({
+                    "source": source.id, "version": item["version"],
+                    "retrieved": copied_on(held).isoformat(),
+                    "name": f["name"], "role": f.get("role"), "url": f["url"],
+                    "provider_checksum": f.get("provider_checksum"),
+                    "archive_path": archive_path, "archived_already": True,
+                    **got})
+                log(f"[fetch] {label}: archived already, {got['bytes']:,} "
+                    "bytes, checksum verified")
+                continue
+            got = fetch_one(http, f, folder, label)
             rel = os.path.relpath(folder / f["name"], Path(raw_dir).parent)
             out["files"].append({
                 "source": source.id, "version": item["version"],
                 "retrieved": today, "name": f["name"], "role": f.get("role"),
                 "url": f["url"], "provider_checksum": f.get("provider_checksum"),
-                "path": rel, "archive_path": f"{item['archive_dir']}/{f['name']}",
-                **got})
-            log(f"[fetch] {shown(source, f['name'])}: {got['bytes']:,} bytes, "
-                "checksum verified")
+                "path": rel, "archive_path": archive_path, **got})
+            log(f"[fetch] {label}: {got['bytes']:,} bytes, checksum verified")
     return out
+
+
+def held_copy(roots, archive_path: str) -> Path | None:
+    """The copy of an archive path in the first mounted root that holds
+    one, or None."""
+    for root in roots:
+        if root.mounted and (root.path / archive_path).exists():
+            return root.path / archive_path
+    return None
+
+
+def verify_held(path: Path, item: dict, label: str) -> dict:
+    """An archived copy of a resolved file, held to the provider's checksum
+    and size. One that differs is never replaced or downloaded over: a
+    person decides."""
+    if not item.get("provider_checksum"):
+        raise FetchError(f"{label}: the provider states no checksum for it; "
+                         "refused")
+    try:
+        verify(path, item["provider_checksum"], label)
+    except FetchError:
+        raise FetchError(f"{label}: the archived copy at this version's "
+                         "archive path does not match the provider's "
+                         "checksum; an archived input is never replaced, so "
+                         "a person decides") from None
+    size = path.stat().st_size
+    if "bytes" in item and size != item["bytes"]:
+        raise FetchError(f"{label}: the archived copy has {size:,} bytes, not "
+                         f"the {item['bytes']:,} the provider states; a "
+                         "person decides")
+    return {"bytes": size, "sha256": sha256_file(path)}
+
+
+def copied_on(path: Path) -> dt.date:
+    """The day an archived copy was written: the day it was retrieved, for a
+    file archived when it was downloaded."""
+    st = path.stat()
+    return dt.date.fromtimestamp(getattr(st, "st_birthtime", st.st_mtime))
 
 
 def archive_registry(registry, roots, pending_dir: Path, http,
@@ -217,7 +277,7 @@ def archive_registry(registry, roots, pending_dir: Path, http,
     entries, rehashed = [], []
     with tempfile.TemporaryDirectory() as tmp:
         for source in registry:
-            for pin in source.pins:
+            for n, pin in enumerate(source.pins):
                 for f in pin.files:
                     if not f.archive_path:
                         continue
@@ -230,7 +290,8 @@ def archive_registry(registry, roots, pending_dir: Path, http,
                         rehashed.append(f.archive_path)
                         continue
                     if f.url:
-                        folder = Path(tmp) / source.id
+                        # each pin's files apart: 2 pins can share a name
+                        folder = Path(tmp) / source.id / str(n)
                         fetch_one(http, {"name": f.name, "url": f.url,
                                          "bytes": f.bytes,
                                          "provider_checksum": f.provider_checksum},

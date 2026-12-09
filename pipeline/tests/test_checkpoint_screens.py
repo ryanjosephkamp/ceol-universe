@@ -248,17 +248,41 @@ def test_a_history_the_api_cannot_give_whole_stops_the_screen(pages, message):
                            Answers(pages))
 
 
-@pytest.mark.parametrize("answer, message", [
-    ({"query": {}}, "no contribution list"),
-    ({"query": {"usercontribs": []}}, "has no edits"),
+@pytest.mark.parametrize("answer, user, message", [
+    ({"query": {}}, None, "no contribution list"),
+    ({"query": {"usercontribs": []}}, {"name": "X", "missing": True},
+     "not registered"),
+    ({"query": {"usercontribs": []}}, {"name": "X", "invalid": True},
+     "not registered"),
+    ({"query": {"usercontribs": []}}, {"userid": 5, "editcount": 3},
+     "has edits"),
+    ({"query": {"usercontribs": []}}, {"userid": 5}, "no edit count"),
+    ({"query": {"usercontribs": []}}, {"userid": None, "editcount": 0},
+     "not registered"),
 ])
-def test_an_answer_without_contributions_stops_the_screen(answer, message):
+def test_an_answer_without_contributions_stops_the_screen(answer, user, message):
     class Api:
         def get_text(self, url):
+            if "list=users" in url:
+                return json.dumps({"query": {"users": [user]}})
             return json.dumps(answer)
     pages = [S.Page("apple", "apple", 1, 0, 2, "t")]
     with pytest.raises(S.ScreenError, match=message):
         S.maintainer_pages(pages, {S.account_name(ACCOUNT)}, set(), Api())
+
+
+def test_a_registered_account_with_no_edits_has_no_pages():
+    # the maintainer decided to make no entries: his account is registered
+    # and has an edit count of 0, so no page is his
+    class Api:
+        def get_text(self, url):
+            if "list=users" in url:
+                return json.dumps({"query": {"users": [
+                    {"userid": 5, "name": "X", "editcount": 0}]}})
+            return json.dumps({"query": {"usercontribs": []}})
+    pages = [S.Page("apple", "apple", 1, 0, 2, "t")]
+    assert S.maintainer_pages(pages, {S.account_name(ACCOUNT)}, set(),
+                              Api()) == {}
 
 
 def test_an_extraction_counts_only_while_its_stamp_holds(tmp_path):

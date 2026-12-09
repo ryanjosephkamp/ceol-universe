@@ -69,16 +69,26 @@ CANARY = "a8d1c96b-4b6e-413c-94a1-a6fa7066f992"
 #: Parquet file carries in its key-value metadata beside the canary (D-010
 #: line 5; the review's §1.4); NOTICES.md carries every notice in full.
 LICENSE = "CC-BY-SA-4.0"
-ATTRIBUTION = (
-    "The CEOL Universe, licensed CC BY-SA 4.0. Its fields derive from the "
-    "English Wiktionary (its contributors; CC BY-SA), WordNet 3.0 (Princeton "
-    "University), SCOWL (Kevin Atkinson and the contributors its notice "
-    "names), the LibreOffice hunspell dictionaries, ENABLE (Alan Beale and "
-    "M. Cooper), wordfreq 3.1.1 (Robyn Speer; with the SUBTLEX word lists of "
-    "Marc Brysbaert and colleagues), the Google Books Ngram corpus (CC BY "
-    "3.0), and the English OpenList (its maintainer's contribution under "
-    "MIT; its sources keep their own terms). NOTICES.md, beside this file, "
-    "carries every notice and license the sources require.")
+
+
+def attribution() -> str:
+    """The attribution, naming the wordfreq version the pin read
+    (research/pin_sources.py)."""
+    from research import pin_sources
+    return (
+        "The CEOL Universe, licensed CC BY-SA 4.0. Its fields derive from the "
+        "English Wiktionary (its contributors; CC BY-SA), WordNet 3.0 (Princeton "
+        "University), SCOWL (Kevin Atkinson and the contributors its notice "
+        "names), the LibreOffice hunspell dictionaries, ENABLE (Alan Beale and "
+        f"M. Cooper), wordfreq {pin_sources.version('wordfreq')} (Robyn Speer; "
+        "with the SUBTLEX word lists of "
+        "Marc Brysbaert and colleagues), the Google Books Ngram corpus (CC BY "
+        "3.0), and the English OpenList (its maintainer's contribution under "
+        "MIT; its sources keep their own terms). NOTICES.md, beside this file, "
+        "carries every notice and license the sources require.")
+
+
+ATTRIBUTION = attribution()
 #: The key-value metadata keys of a public file (AT-UR1-12).
 METADATA_KEYS = ("ceol.canary", "ceol.version", "ceol.license",
                  "ceol.attribution", "ceol.notices")

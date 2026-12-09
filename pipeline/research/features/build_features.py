@@ -355,8 +355,11 @@ def main() -> int:
     })
     pq2.write_table(out, DATA / "features.parquet", compression="zstd")
 
+    from research import pin_sources
+    cut = pin_sources.checkpoint()
     manifest = {
-        "built": "2026-08-20",
+        # the day the features were first built; a checkpoint's, its cut
+        "built": cut.isoformat() if cut else "2026-08-20",
         "universe_rows": n,
         "partitions": {
             "seed": SEED,
@@ -405,6 +408,8 @@ def main() -> int:
         "sr2_reading_b": {"rows": sr2_b_rows, "pct": sr2_b_pct,
                           "bar_pct": 50,
                           "pass": bool(sr2_b_pct <= 50)},
+        # the record the provenance build holds features.parquet to
+        "artifact": {"sha256": sha256_file(DATA / "features.parquet")},
     }
     with open(FEATURES_DIR / "features_manifest.json", "w") as f:
         json.dump(manifest, f, indent=2)

@@ -14,7 +14,8 @@ same code and refused if its bytes are not the resolved ones.
 The word lists the evidence matrix reads as binary detectors (ENABLE and the
 tournament lists) are derived by the English OpenList's rule: each line's
 first token, lowercased, kept where it is `[a-z]+`, sorted and unique. The
-plan says where they go (the workspace's stand-in for the OpenList's cache).
+plan says where they go (the workspace's stand-in for the OpenList's cache),
+and each gets a meta beside it, which the evidence build holds it to.
 """
 
 from __future__ import annotations
@@ -28,8 +29,17 @@ from pathlib import Path
 PLAIN = re.compile(r"[a-z]+")
 
 
-def derive_word_list(raw: Path, out: Path) -> dict:
-    """The OpenList's derivation of a plain word list."""
+def derive_word_list(raw: Path, out: Path,
+                     openlist_meta: Path | None = None,
+                     raw_sha256: str | None = None) -> dict:
+    """The OpenList's derivation of a plain word list, with a meta beside it
+    (`<source>.meta.json`: its count and sha256s, and the OpenList's own
+    derived sha256 for the list it stands in for, where its meta names
+    one). A raw file whose sha256 is not `raw_sha256` is refused."""
+    from .layout import sha256_file
+    if raw_sha256 is not None and sha256_file(raw) != raw_sha256:
+        raise RuntimeError(f"{Path(out).stem}: the raw list's sha256 is not "
+                           "the one the fetch recorded")
     words: set[str] = set()
     with open(raw, encoding="utf-8") as f:
         for line in f:
@@ -44,7 +54,22 @@ def derive_word_list(raw: Path, out: Path) -> dict:
         for w in sorted(words):
             f.write(w + "\n")
     from .layout import sha256_file
-    return {"record_count": len(words), "derived_sha256": sha256_file(out)}
+    result = {"record_count": len(words), "derived_sha256": sha256_file(out)}
+    meta = {"source": out.stem, **result,
+            "artifact_sha256": sha256_file(raw),
+            "derived_by": "checkpoint.derive"}
+    if openlist_meta is not None:
+        # the EOL's derived sha256 for this list, which the evidence build
+        # compares with (absent, the comparison stops)
+        meta["openlist_derived_sha256"] = json.loads(
+            Path(openlist_meta).read_text(encoding="utf-8")).get(
+            "derived_sha256") if Path(openlist_meta).exists() else None
+    meta_path = out.with_name(f"{out.stem}.meta.json")
+    if meta_path.is_symlink():
+        meta_path.unlink()                # never write through a link
+    meta_path.write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n",
+                         encoding="utf-8")
+    return result
 
 
 def run(plan: dict, log=print) -> dict:
@@ -58,8 +83,12 @@ def run(plan: dict, log=print) -> dict:
         census_sources.WORDFREQ_VERSION_PIN = plan["wordfreq_version"]
 
     results: dict[str, dict] = {}
+    if "scowl_archive" in plan:
+        census_sources.SCOWL_ARCHIVE = plan["scowl_archive"]
     for sid, spec in plan.get("lists", {}).items():
-        results[sid] = derive_word_list(Path(spec["raw"]), Path(spec["out"]))
+        results[sid] = derive_word_list(Path(spec["raw"]), Path(spec["out"]),
+                                        spec.get("openlist_meta"),
+                                        spec.get("raw_sha256"))
         expect = spec.get("derived_sha256")
         if expect and results[sid]["derived_sha256"] != expect:
             raise RuntimeError(f"{sid}: the derived list's sha256 is not the "
