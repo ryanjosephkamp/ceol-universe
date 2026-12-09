@@ -20,16 +20,20 @@ matrix reuses as-is):
 from __future__ import annotations
 
 import io
+import json
 import re
 import tarfile
 from pathlib import Path
 
-from .census_sources import PINS, SCOWL_FILE, SCOWL_SPECIAL, _finish
+from .census_sources import PINS, _finish, scowl_archive, scowl_patterns
 from .common import (DERIVED_DIR, EOL_REPO, NLTK_WORDNET_ZIP, SourceCensus, resolve_artifact,
                      sha256_file)
 
-#: EOL derived sets used as binary detectors, pinned (same values the C3
-#: audit verified). wordnet's pin guards the PARITY check, not a reuse.
+#: EOL derived sets used as binary detectors, as the pin of November 14,
+#: 2026 read them (same values the C3 audit verified; the EOL's metas at
+#: revision c550751e record the same). A reproduction of that pin holds its
+#: lists to these; every build holds each list to the meta beside it
+#: (read_eol_derived).
 EOL_DERIVED_PINS = {
     "wordnet": ("266b875d86cb132cb924490626140e8c104b7170db5c5e14d2e117fd3a32bed2", 77503),
     "enable1": ("3f16130220645692ed49c7134e24a18504c2ca55b3c012f7290e3e77c63b1a89", 172823),
@@ -42,16 +46,20 @@ SCOWL_TIERS_TSV = DERIVED_DIR / "scowl_tiers_ceol.tsv"
 
 
 def read_eol_derived(source: str) -> set[str]:
-    """An EOL derived set, read-only, refused unless it matches its pin."""
-    pin, count = EOL_DERIVED_PINS[source]
+    """An EOL derived set, read-only, refused unless it matches the sha256
+    and the count its meta records (the EOL's own meta, or, in a
+    checkpoint's stand-in for the EOL, the meta its derive step wrote)."""
     path = EOL_REPO / ".cache" / "sources" / "derived" / f"{source}.txt"
+    meta = json.loads(path.with_name(f"{source}.meta.json")
+                      .read_text(encoding="utf-8"))
+    pin, count = meta["derived_sha256"], meta["record_count"]
     got = sha256_file(path)
     if got != pin:
-        raise RuntimeError(f"{source}: EOL derived sha {got} != pin {pin}")
+        raise RuntimeError(f"{source}: EOL derived sha {got} != its meta's {pin}")
     with open(path, encoding="utf-8") as f:
         words = {line.rstrip("\n") for line in f if line.strip()}
     if len(words) != count:
-        raise RuntimeError(f"{source}: {len(words):,} words != pinned {count:,}")
+        raise RuntimeError(f"{source}: {len(words):,} words != its meta's {count:,}")
     return words
 
 
@@ -87,17 +95,17 @@ def ingest_scowl_tiers() -> dict:
     exactly the files the census included (words + contractions, every
     non-special category). Membership must equal the census's scowl set.
     """
-    url, sha, eol_rel = PINS["scowl"]
-    path = resolve_artifact("scowl-2020.12.07.tar.gz", url=url, sha256=sha,
-                            eol_relative=eol_rel)
+    _url, sha, _eol_rel = PINS["scowl"]
+    path = scowl_archive()
+    scowl_file, scowl_special = scowl_patterns()
     from .common import census_normalize as normalize
 
     tier: dict[str, int] = {}
     with tarfile.open(path, "r:gz") as tar:
         for member in tar.getmembers():
-            if SCOWL_SPECIAL.match(member.name):
+            if scowl_special.match(member.name):
                 continue
-            m = SCOWL_FILE.match(member.name)
+            m = scowl_file.match(member.name)
             if not m or m.group(2) not in ("words", "contractions"):
                 continue
             size = int(m.group(3))
@@ -119,9 +127,14 @@ def ingest_scowl_tiers() -> dict:
         for w in sorted(tier):
             f.write(f"{w}\t{tier[w]}\n")
 
-    # Comparison with the EOL's words-only tier map: reported, not asserted
-    # (the census's wider inclusion can only lower a tier).
-    eol_tsv = EOL_REPO / ".cache" / "sources" / "derived" / "scowl_tiers.tsv"
+    # Comparison with the EOL's words-only tier map (the census's wider
+    # inclusion can only lower a tier): asserted where the EOL read this
+    # same archive (its meta's artifact sha256), recorded otherwise.
+    eol_derived = EOL_REPO / ".cache" / "sources" / "derived"
+    eol_meta = eol_derived / "scowl.meta.json"
+    comparable = eol_meta.exists() and json.loads(
+        eol_meta.read_text(encoding="utf-8")).get("artifact_sha256") == sha
+    eol_tsv = eol_derived / "scowl_tiers.tsv"
     same = lower = higher = eol_only = 0
     with open(eol_tsv, encoding="utf-8") as f:
         for line in f:
@@ -135,14 +148,17 @@ def ingest_scowl_tiers() -> dict:
                 lower += 1
             else:
                 higher += 1
-    if higher or eol_only:
+    if comparable and (higher or eol_only):
         raise RuntimeError(
             f"scowl tiers must never exceed the EOL's on shared words "
             f"(higher={higher}, eol_only={eol_only})")
+    comparison = {"same": same, "lower": lower, "higher": higher,
+                  "eol_only": eol_only}
+    if not comparable:
+        comparison["comparable"] = False      # another SCOWL archive
     return {
         "record_count": len(tier),
         "tiers_sha256": sha256_file(SCOWL_TIERS_TSV),
         "tier_values": sorted(set(tier.values())),
-        "eol_comparison": {"same": same, "lower": lower, "higher": higher,
-                           "eol_only": eol_only},
+        "eol_comparison": comparison,
     }

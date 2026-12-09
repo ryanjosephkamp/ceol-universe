@@ -59,11 +59,8 @@ OUT_JSON = OUT_DIR / "provenance.json"
 MANIFEST = OUT_DIR / "eol_dictionaries_manifest.json"
 EVIDENCE_JSON = REPO / "research" / "evidence" / "evidence.json"
 FEATURES_JSON = REPO / "research" / "features" / "features.json"
-#: data/features.parquet has no committed hash record of its own; this
-#: is the value recorded for it on November 14, 2026, built over the pin
-#: re-pinned to the EOL's revision c550751e.
-FEATURES_SHA256 = \
-    "8bae1885d69383f2422fba918695e71340fcee24707c22862c3f21dbd75747fc"
+#: the features build's record, which names data/features.parquet's sha256
+FEATURES_MANIFEST = REPO / "research" / "features" / "features_manifest.json"
 
 KINDS = ("obtained", "derived", "generated")
 CLASSES = ("channel_and_containment", "channel_only", "containment_only",
@@ -277,10 +274,8 @@ def build() -> dict:
     n = len(layer)
     evidence_sha = _verified(EVIDENCE_PARQUET, EVIDENCE_JSON, "artifacts",
                              "evidence_parquet_sha256")
-    features_sha = sha256_file(FEATURES_PARQUET)
-    if features_sha != FEATURES_SHA256:
-        raise RuntimeError(f"features.parquet sha256 {features_sha} is not "
-                           f"the recorded {FEATURES_SHA256}")
+    features_sha = _verified(FEATURES_PARQUET, FEATURES_MANIFEST, "artifact",
+                             "sha256")
     intake_sha = {}
     for label, spec in (("valid", VALID), ("invalid", INVALID)):
         want = manifest["dictionaries"][label]["intake_parquet_sha256"]

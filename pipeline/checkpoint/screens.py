@@ -259,11 +259,28 @@ def contributed_pages(http, account: str) -> set[int]:
         ids |= {c["pageid"] for c in data["query"]["usercontribs"]}
         if "continue" not in data:
             if not ids:
-                raise ScreenError("an account in the maintainer file has no "
-                                  "edits by the API's answer; a person checks "
-                                  "the account name")
+                registered_without_edits(http, account)
             return ids
         cont = {"uccontinue": data["continue"]["uccontinue"]}
+
+
+def registered_without_edits(http, account: str) -> None:
+    """An account with no contributions passes only when the wiki has it
+    registered with an edit count of 0 (the maintainer made no entries); an
+    account the wiki does not know, or one whose count says it edited, stops
+    the screen, since a misspelled name would let his pages through."""
+    data = _api(http, action="query", list="users", ususers=account,
+                usprop="editcount")
+    users = data["query"].get("users") or [{}]
+    user = users[0]
+    if user.get("missing") or user.get("invalid") or "userid" not in user:
+        raise ScreenError("an account in the maintainer file is not "
+                          "registered on the wiki by the API's answer; a "
+                          "person checks the account name")
+    if user.get("editcount", 0) != 0:
+        raise ScreenError("an account in the maintainer file has edits by its "
+                          "edit count but none in its contributions; a person "
+                          "checks it (deleted or hidden edits)")
 
 
 def page_revisions(http, page_id: int, up_to: int) -> list[dict]:

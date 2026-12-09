@@ -45,6 +45,11 @@ def test_the_documents_name_no_withheld_source(tmp_path):
     write_json(ctx.ckpt.path("resolved.json"), {"sources": [
         {"source": "open_panel", "version": "2027-07", "files": [{}]},
         {"source": "hidden_list", "version": "ed-2027", "files": [{}]}]})
+    write_json(ctx.ckpt.path("changes.json"), {
+        "sets": {"hidden_list.txt": {"before": 1, "now": 2}},
+        "versions": {"open_panel": {"before": "2026-07", "now": "2027-07"},
+                     "hidden_list": {"before": "ed-2", "now": "ed-2027"}},
+        "candidates": 0})
     paths = R.render_all(ctx)
     text = "".join(p.read_text() for p in paths)
     for secret in ("hidden_list", "hidden_two", "ed-2027", "ed-2"):
@@ -52,6 +57,10 @@ def test_the_documents_name_no_withheld_source(tmp_path):
     assert "Read open_panel's license for version 2027-07" in text
     assert "| open_panel | 2027-07 | 3 | 1 |" in text
     assert "The 2 withheld sources' listings are recorded privately" in text
+    assert "- open_panel: version 2026-07 at the previous pin, 2027-07 now." in text
+    assert "- 1 withheld source(s) at a new version." in text
+    assert "- 1 derived set(s) differ" in text
+    assert "Name the version this checkpoint's release becomes" in text
 
 
 def test_the_review_lists_what_needs_a_person(tmp_path):

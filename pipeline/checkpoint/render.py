@@ -113,6 +113,10 @@ def review(ctx, needs: dict) -> str:
                       f"{k['keys_left']:,} keys not counted.", ""]
         else:
             lines += [f"- Not applied: {screens.get('reason', '')}.", ""]
+    changes = _maybe(ctx.ckpt.path("changes.json"))
+    if changes:
+        lines += ["## What moved since the previous pin", ""]
+        lines += moved_lines(ctx, changes) + [""]
     if measured.get("candidates") is not None:
         lines += ["## Candidates", "",
                   f"{measured['candidates']:,} strings a published source "
@@ -132,6 +136,24 @@ def review(ctx, needs: dict) -> str:
     lines += ["## Needs a person", ""]
     lines += [f"- {item}" for item in needs["items"]]
     return "\n".join(lines) + "\n"
+
+
+def moved_lines(ctx, changes: dict) -> list[str]:
+    """The sources at a new version (the published ones by name) and the
+    number of derived sets that differ from the previous pin's."""
+    withheld = {s.id for s in ctx.registry if s.withheld} \
+        if ctx.registry is not None else set()
+    out = []
+    for sid, v in sorted(changes.get("versions", {}).items()):
+        if sid not in withheld:
+            out.append(f"- {sid}: version {v['before']} at the previous pin, "
+                       f"{v['now']} now.")
+    hidden = sum(1 for sid in changes.get("versions", {}) if sid in withheld)
+    if hidden:
+        out.append(f"- {hidden} withheld source(s) at a new version.")
+    out.append(f"- {len(changes.get('sets', {}))} derived set(s) differ from "
+               "the previous pin's (changes.json).")
+    return out
 
 
 def needs_person(ctx) -> dict:
@@ -166,6 +188,11 @@ def needs_person(ctx) -> dict:
             if pending:
                 items.append(f"Mount `{root.name}` and run `make archive-sync`: "
                              f"{len(pending)} file(s) wait for it.")
+    changes = _maybe(ctx.ckpt.path("changes.json"))
+    if changes.get("sets") or changes.get("versions"):
+        items.append("Name the version this checkpoint's release becomes "
+                     "(docs/UPKEEP.md §8): its folders keep the names of the "
+                     "versions they extend (v2.1 and v1.0).")
     measured = _maybe(ctx.ckpt.path("measure.json"))
     if measured.get("candidates"):
         items.append(f"{measured['candidates']:,} candidate strings: whether to "

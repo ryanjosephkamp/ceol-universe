@@ -27,6 +27,7 @@ import zipfile
 from pathlib import Path
 
 from ceol.ingest.common import EOL_REPO, NLTK_WORDNET_ZIP, input_path
+from research import pin_sources
 
 REPO = Path(__file__).resolve().parents[2]
 OUT_DIR = REPO / "research" / "release"
@@ -36,20 +37,53 @@ CEOL_RAW = REPO / ".cache" / "raw"
 EVIDENCE = input_path("CEOL_EVIDENCE_DIR", "license-evidence")
 
 #: the pinned files the notices are read from, with their sha256 (the EOL
-#: manifest's for the first 2; docs/licenses/EVIDENCE.csv's for the README;
-#: the installed distribution's METADATA for wordfreq, its wheel pinned by
-#: the EOL manifest)
+#: manifest's for WordNet; the pin's record for SCOWL's archive, `scowl_tar`;
+#: docs/licenses/EVIDENCE.csv's for the README; the installed
+#: distribution's METADATA for wordfreq, by version)
 WORDNET_ZIP = ("wordnet.zip", [NLTK_WORDNET_ZIP],
                "cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59")
-SCOWL_TAR = ("scowl-2020.12.07.tar.gz",
-             [CEOL_RAW / "scowl-2020.12.07.tar.gz", EOL_RAW / "scowl-2020.12.07.tar.gz"],
-             "5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc")
 EN_GB_README = ("README_en_GB.txt at LibreOffice dictionaries f2ff9905",
                 [EVIDENCE / "o5-hunspell" /
                  "github_LibreOffice_dictionaries_f2ff99058268_en_README_en_GB.txt_2026-10-18.txt"],
                 "18b5833de60a52ffcb6e5b6b5048bb5a5d910acfecd5b096985b77058223880c")
-WORDFREQ_METADATA_SHA256 = \
-    "fab1698966706a4b5fbfc9e50f7b4eafd96d78b21f75d491235b477bc26081e1"
+#: the sha256 of wordfreq's METADATA, by the version whose license section
+#: the review read; a version not listed is a license for a person to read
+WORDFREQ_METADATA_SHA256 = {
+    "3.1.1": "fab1698966706a4b5fbfc9e50f7b4eafd96d78b21f75d491235b477bc26081e1",
+}
+
+
+def scowl_tar() -> tuple[str, list[Path], str]:
+    """SCOWL's archive as the pin reads it: its name, where to look for it,
+    and its sha256, from the pin's record (research/pin_sources.py)."""
+    f = pin_sources.pinned_file("scowl")
+    return (f["name"], [CEOL_RAW / f["name"], EOL_RAW / f["name"]],
+            f["sha256"])
+
+
+def scowl_folder() -> str:
+    """The folder SCOWL's archive unpacks to: `scowl-2020.12.07`."""
+    return scowl_tar()[0].removesuffix(".tar.gz")
+
+
+def wiktionary_lead() -> str:
+    """The Wiktionary section's first sentence, naming the runs the pin
+    read (the open subset quotes it as the section's lead-in)."""
+    english = pin_sources.run_date("wiktionary_english")
+    titles = pin_sources.run_date("wiktionary_titles")
+    runs = (f"pages-articles dump and all-titles list of the run of "
+            f"{pin_sources.us_date(english)}" if english == titles else
+            f"pages-articles dump of the run of {pin_sources.us_date(english)} "
+            f"and all-titles list of the run of {pin_sources.us_date(titles)}")
+    return ("The fields `wiktionary_english`, `wikt_title_screen`, "
+            "`wikt_title_any`, `wk_proper_noun`, and `wk_flags`, and the "
+            "listing of the spaced rows, are derived from the English "
+            f"Wiktionary's {runs} (https://dumps.wikimedia.org/enwiktionary/).")
+
+
+def scowl_heading() -> str:
+    return (f"## SCOWL {pin_sources.version('scowl')} (Kevin Atkinson), and the "
+            "en_US, en_CA, and en_AU hunspell dictionaries")
 
 #: the excerpts, as 1-based inclusive line ranges of each text
 EN_GB_LINES = ((1, 28), (153, 172), (215, 215))
@@ -102,7 +136,8 @@ def _lines(text: str, ranges) -> str:
 def inputs() -> dict[str, str]:
     """The texts the notices quote, each from its pinned file."""
     wordnet = zipfile.ZipFile(io.BytesIO(_read(WORDNET_ZIP)))
-    tar = tarfile.open(fileobj=io.BytesIO(_read(SCOWL_TAR)), mode="r:gz")
+    tar = tarfile.open(fileobj=io.BytesIO(_read(scowl_tar())), mode="r:gz")
+    folder = scowl_folder()
 
     def member(path: str, encoding: str = "utf-8") -> str:
         return tar.extractfile(path).read().decode(encoding).replace("\r\n", "\n")
@@ -112,14 +147,20 @@ def inputs() -> dict[str, str]:
     except importlib.metadata.PackageNotFoundError as exc:
         raise InputAbsent("wordfreq") from exc
     metadata = dist.read_text("METADATA") or ""
-    if dist.version != "3.1.1" or _sha(metadata.encode("utf-8")) != WORDFREQ_METADATA_SHA256:
+    pinned = pin_sources.version("wordfreq")
+    if pinned not in WORDFREQ_METADATA_SHA256:
+        raise SystemExit(f"wordfreq {pinned}: no license text was read for "
+                         "this version; a person reads it and records its "
+                         "METADATA's sha256 in WORDFREQ_METADATA_SHA256")
+    if dist.version != pinned or \
+            _sha(metadata.encode("utf-8")) != WORDFREQ_METADATA_SHA256[pinned]:
         raise SystemExit("wordfreq: the installed distribution is not the "
-                         "pinned 3.1.1")
+                         f"pinned {pinned}")
     en_gb = _read(EN_GB_README).decode("utf-8").lstrip("﻿")
     return {
         "wordnet": wordnet.read("wordnet/LICENSE").decode("utf-8").replace("\r\n", "\n"),
-        "scowl": member("scowl-2020.12.07/Copyright"),
-        "enable": _lines(member("scowl-2020.12.07/r/enable/readme", "latin-1"),
+        "scowl": member(f"{folder}/Copyright"),
+        "enable": _lines(member(f"{folder}/r/enable/readme", "latin-1"),
                          (ENABLE_LINES,)),
         "en_gb": _lines(en_gb, EN_GB_LINES),
         "wordfreq": _lines(metadata, (WORDFREQ_LINES,)),
@@ -161,6 +202,9 @@ SOFTWARE."""
 
 
 def render(version: str, texts: dict[str, str]) -> str:
+    scowl = pin_sources.version("scowl")
+    wordfreq = pin_sources.version("wordfreq")
+    openlist = pin_sources.version("english_openlist")[:8]
     parts = [
         f"# NOTICES: the CEOL Universe {version}",
         "",
@@ -179,11 +223,7 @@ def render(version: str, texts: dict[str, str]) -> str:
         "",
         "## The English Wiktionary",
         "",
-        "The fields `wiktionary_english`, `wikt_title_screen`, "
-        "`wikt_title_any`, `wk_proper_noun`, and `wk_flags`, and the listing "
-        "of the spaced rows, are derived from the English Wiktionary's "
-        "pages-articles dump and all-titles list of the run of August 1, "
-        "2026 (https://dumps.wikimedia.org/enwiktionary/). The text of "
+        wiktionary_lead() + " The text of "
         "Wiktionary is written by its contributors and is available under "
         "the Creative Commons Attribution-ShareAlike License "
         "(https://creativecommons.org/licenses/by-sa/4.0/) and the GNU Free "
@@ -207,9 +247,9 @@ def render(version: str, texts: dict[str, str]) -> str:
         "",
         _block(texts["wordnet"]),
         "",
-        "## SCOWL 2020.12.07 (Kevin Atkinson), and the en_US, en_CA, and en_AU hunspell dictionaries",
+        scowl_heading(),
         "",
-        "The field `scowl_tier` is derived from SCOWL 2020.12.07, and the "
+        f"The field `scowl_tier` is derived from SCOWL {scowl}, and the "
         "fields `hunspell_en_US`, `hunspell_en_CA`, and `hunspell_en_AU` from "
         "the LibreOffice hunspell dictionaries, whose READMEs state that they "
         "come directly from SCOWL and are under SCOWL's copyright. SCOWL's "
@@ -231,7 +271,7 @@ def render(version: str, texts: dict[str, str]) -> str:
         "## ENABLE",
         "",
         "The field `enable1` is derived from the ENABLE word list. Its "
-        "public-domain statement, verbatim, as SCOWL 2020.12.07 carries its "
+        f"public-domain statement, verbatim, as SCOWL {scowl} carries its "
         f"readme ({ranges_in_words((ENABLE_LINES,))}). Its authors ask to be "
         "credited as the "
         "originators of the list: Alan Beale, its researcher and compiler, "
@@ -239,10 +279,10 @@ def render(version: str, texts: dict[str, str]) -> str:
         "",
         _block(texts["enable"]),
         "",
-        "## wordfreq 3.1.1 (Robyn Speer), and SUBTLEX",
+        f"## wordfreq {wordfreq} (Robyn Speer), and SUBTLEX",
         "",
         "The fields `wordfreq_zipf` and `wordfreq_scored` are derived from "
-        "wordfreq 3.1.1, by Robyn Speer: Robyn Speer. (2022). rspeer/wordfreq: "
+        f"wordfreq {wordfreq}, by Robyn Speer: Robyn Speer. (2022). rspeer/wordfreq: "
         "v3.0 (v3.0.2). Zenodo. https://doi.org/10.5281/zenodo.7199437. The "
         "license section of its README, verbatim, with the terms of the data "
         "it contains:",
@@ -260,7 +300,7 @@ def render(version: str, texts: dict[str, str]) -> str:
         "https://www.ugent.be/pp/experimentele-psychologie/en/research/documents/subtlexus "
         "and SUBTLEX-UK at https://osf.io/zq49t/. The authors' current copies "
         "carry the license CC BY-NC-SA 4.0; this dataset's values come "
-        "through wordfreq 3.1.1, under wordfreq's statement of the "
+        f"through wordfreq {wordfreq}, under wordfreq's statement of the "
         "permission.",
         "",
         "## The Google Books Ngram corpus",
@@ -300,7 +340,7 @@ def render(version: str, texts: dict[str, str]) -> str:
             "that keep their own terms; the dataset's NOTICES.md "
             "(https://huggingface.co/datasets/ryanjosephkamp/english-openlist/blob/main/NOTICES.md) "
             "carries those sources' notices. The strings are those of its "
-            "lists at revision `c550751e`.",
+            f"lists at revision `{openlist}`.",
             "",
         ]
     if version not in INTERNAL_VERSIONS:

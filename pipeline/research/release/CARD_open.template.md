@@ -57,7 +57,7 @@ is named `candidates` because that is what every row is.
   version 1.0 holds the string and an open list lists it. A string an open
   list holds that the universe does not is not a row: under the CEOL
   grammar, WordNet holds $wn_gap such strings, and the other open lists
-  hold none.
+  hold $others_gap.
 - **The English Wiktionary is most of it.** $only_wk single-word rows
   ($only_wk_share of them) are listed by the English Wiktionary alone. Its
   English sections hold inflected forms, proper nouns, abbreviations, and
@@ -190,9 +190,9 @@ itself, and each Parquet file names it in its metadata.
 
 | Source | What its own files state | What this dataset carries from it |
 |---|---|---|
-| The English Wiktionary (the Wikimedia pages-articles dump of August 2026) | CC BY-SA 4.0 and the GFDL, under the Wikimedia Terms of Use | `wiktionary_english`, `wk_proper_noun`, `wk_flags`, the multiword rows' listing |
+| The English Wiktionary ($wiktionary_dump) | CC BY-SA 4.0 and the GFDL, under the Wikimedia Terms of Use | `wiktionary_english`, `wk_proper_noun`, `wk_flags`, the multiword rows' listing |
 | WordNet 3.0 (Princeton University), as nltk distributes it | the WordNet 3.0 license, which `NOTICES.md` carries verbatim | `wordnet`, `wn_instance`, `wn_capitalized`, the multiword rows' listing |
-| SCOWL (Kevin Atkinson; the December 7, 2020 archive) | SCOWL's `Copyright` file, with its components' notices, which `NOTICES.md` carries verbatim | `scowl_size` |
+| SCOWL (Kevin Atkinson; $scowl_archive) | SCOWL's `Copyright` file, with its components' notices, which `NOTICES.md` carries verbatim | `scowl_size` |
 | The LibreOffice hunspell dictionaries en_US, en_CA, en_AU | their READMEs: they "come directly from SCOWL and is thus under the same copyright of SCOWL" | `hunspell_en_US`, `hunspell_en_CA`, `hunspell_en_AU` |
 | The Google Books Ngram corpus, English 1-grams, the 2020 release | its export page: a Creative Commons Attribution 3.0 Unported License | `gb_type` |
 
