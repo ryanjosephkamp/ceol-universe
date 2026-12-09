@@ -14,6 +14,12 @@
 #   make archive-sync  copy the files an archive root lacks (its pending list) once
 #                      it is mounted, re-hashed against the manifest
 #   make archive-registry   archive the registry's pinned files that no root holds yet
+#   make planted-check CUT=YYYY-MM-DD [EARLIER=YYYY-MM-DD,...] [LATER=YYYY-MM-DD]
+#                      the planted-entry check on a pin's English Wiktionary
+#                      entries (pipeline/checkpoint/planted.py); PIN= the pin's
+#                      data folder (default data/), OUT= a private folder for
+#                      the report, outside every repository, JOBS= inputs read
+#                      at once (default 4); publishes nothing
 #   make site          the site's tests and build, and the report's PDF (needs Node 22,
 #                      pnpm, and Chrome)
 #   make site-preview  the site built, its pages scanned, then uploaded as the
@@ -26,7 +32,7 @@
 PY ?= python3
 
 .PHONY: test figures links scan check link examples fixtures site site-preview site-production \
-	checkpoint checkpoint-reproduce archive-sync archive-registry
+	checkpoint checkpoint-reproduce archive-sync archive-registry planted-check
 
 test:
 	cd pipeline && $(PY) -m pytest -q -p no:cacheprovider -rs
@@ -68,6 +74,15 @@ archive-sync:
 
 archive-registry:
 	cd pipeline && $(PY) -m checkpoint archive-registry
+
+# reads CEOL_PRIVATE_REGISTRY (the archive roots, the withheld lists) and
+# CEOL_CHECKPOINTS (OUT's default); PIN and OUT are made absolute here
+planted-check:
+	@test -n "$(CUT)" || { echo "give the dump date: make planted-check CUT=YYYY-MM-DD [EARLIER=...] [LATER=...] [PIN=...] [OUT=...]"; exit 2; }
+	cd pipeline && $(PY) -m checkpoint.planted --cut $(CUT) \
+		$(if $(EARLIER),--earlier $(EARLIER)) $(if $(LATER),--later $(LATER)) \
+		$(if $(PIN),--pin "$(abspath $(PIN))") $(if $(OUT),--out "$(abspath $(OUT))") \
+		$(if $(JOBS),--jobs $(JOBS))
 
 site:
 	cd site && pnpm install --frozen-lockfile && pnpm test && pnpm build
