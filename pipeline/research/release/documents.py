@@ -19,11 +19,13 @@ changes are stated once, in `PUBLIC_MEANINGS`. No word is printed.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import re
 import sys
 from pathlib import Path
 
+from research import pin_sources
 from research.release import build_release as B
 from research.release import columns as C
 from research.release import withholding as W
@@ -143,6 +145,9 @@ PUBLIC_MEANINGS: dict[str, tuple[str, str]] = {
 #: to C4) names a record a reader of the public documents cannot open.
 _ARCHIVE_CODE = re.compile(r"\bC-\d{3}\b|\bC[1-4]\b|\bD-\d{3}\b")
 
+#: the Wiktionary dump the columns name (research/pin_sources.py)
+_dump = pin_sources.source("wiktionary_english")["release_date"]
+
 #: The public documents state `columns.py`'s meanings without the archive's
 #: codes, which the archival card of v2.0 keeps: old text to new, in order.
 PLAIN: tuple[tuple[str, str], ...] = (
@@ -154,7 +159,8 @@ PLAIN: tuple[tuple[str, str], ...] = (
      "the strings inherited from the EOL universe, August 20, 2026 the census's "
      "exception candidates and the audit's additions, August 26, 2026 the "
      "spaced admission's multiword candidates"),
-    ("(the 2026-08-04 dump)", "(the August 4, 2026 dump)"),
+    (f"(the {_dump} dump)",
+     f"(the {pin_sources.us_date(dt.date.fromisoformat(_dump))} dump)"),
     ("a row of the audited additions of the C-009 pin",
      "a row of the audit's additions to the single-token pin"),
     ("a row of the spaced candidates admitted at C-016",

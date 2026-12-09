@@ -89,7 +89,11 @@ BLINDNESS_ACCOUNTS = {
 #: read by read_eol_derived, are held to theirs there).
 RECORDED_SETS = ("wiktionary_english", "wordnet", "web2", "web2a",
                  "hunspell_en_US", "hunspell_en_GB", "hunspell_en_CA",
-                 "hunspell_en_AU", "scowl")
+                 "hunspell_en_AU", "scowl", "wiktionary_titles", "wordfreq")
+#: the space census's record of the English Wiktionary extraction, which
+#: names the sha256 of its full list of English entries
+WIKTIONARY_CENSUS = REPO.parent / "reference" / "research" / "space_census" / \
+    "wiktionary_census.json"
 #: The detectors whose set is the EOL's own derived list (read_eol_derived).
 EOL_LISTS = ("enable1", "sowpods_legacy", "nwl2023", "csw21")
 EOL_DERIVED = EOL_REPO / ".cache" / "sources" / "derived"
@@ -105,7 +109,13 @@ def check_recorded(src: str, words: set[str]) -> int:
     derive step writes its own)."""
     meta = _meta(DERIVED_DIR / f"{src}.meta.json")
     if src == "wiktionary_english":
-        files = {"wiktionary_english.txt": meta["derived_sha256"]}
+        # the full list of English entries, which the build reads: its
+        # sha256 is in a checkpoint's meta, else in the census record
+        full = meta.get("english_all_sha256") or json.loads(
+            WIKTIONARY_CENSUS.read_text(encoding="utf-8")
+        )["anchor"]["english_all"]["sha256"]
+        files = {"wiktionary_english.txt": meta["derived_sha256"],
+                 "wiktionary_english_all.txt": full}
         want = meta["english_entries_all"]
     else:
         files = {f"{src}.txt": meta["derived_sha256"],
@@ -137,8 +147,18 @@ def same_input(src: str) -> bool:
     mine = _meta(DERIVED_DIR / f"{src}.meta.json")
     keys = ("artifact_sha256", "aff_sha256") if src.startswith("hunspell_") \
         else ("artifact_sha256",)
+    if screened_out(mine):
+        return False                  # the same dump, less the screened keys
     return all(mine.get(k) is not None and mine.get(k) == eol.get(k)
                for k in keys)
+
+
+def screened_out(meta: dict) -> bool:
+    """Whether a checkpoint's Wiktionary screens left entries out of the
+    set (its pending entries and the maintainer's keys)."""
+    screens = meta.get("screens") or {}
+    return bool(screens.get("maturity", {}).get("pending") or
+                screens.get("maintainer", {}).get("keys_left"))
 
 
 def in_checkpoint() -> bool:
@@ -181,7 +201,8 @@ def load_sources() -> tuple[dict[str, set[str]], dict[str, set[str]], dict]:
                  | _read_lines(DERIVED_DIR / "scowl_plain.txt"))
 
     for src in RECORDED_SETS:
-        check_recorded(src, scowl_set if src == "scowl" else sets[src])
+        if src in sets or src == "scowl":
+            check_recorded(src, scowl_set if src == "scowl" else sets[src])
 
     applicability: dict[str, list[str]] = {}
     measured: dict[str, dict[str, int]] = {}
@@ -206,6 +227,7 @@ def load_sources() -> tuple[dict[str, set[str]], dict[str, set[str]], dict]:
 
     screen = (_read_lines(DERIVED_DIR / "wiktionary_titles.txt")
               | _read_lines(DERIVED_DIR / "wiktionary_titles_plain.txt"))
+    check_recorded("wiktionary_titles", screen)
     return sets, {"scowl": scowl_set, "screen": screen}, {
         "applicability": applicability, "measured_classes": measured}
 
@@ -314,6 +336,10 @@ def build() -> dict:
         mine = len(sets[src] & eol_words)
         reproduction[src] = {"eol": int(eol_total), "ceol_on_frame": mine}
         if not same_input(src):
+            if not checkpoint:
+                # a reproduction reads the EOL's own inputs, every one
+                raise RuntimeError(f"{src}: not the input the EOL's evidence "
+                                   "matrix read, by the 2 metas")
             # a later version of the source than the EOL measured: the 2
             # totals are recorded, and differ by what the source changed
             reproduction[src]["comparable"] = False
@@ -353,6 +379,7 @@ def build() -> dict:
     # -- SR2 analogue -------------------------------------------------------
     wordfreq_full = (_read_lines(DERIVED_DIR / "wordfreq.txt")
                      | _read_lines(DERIVED_DIR / "wordfreq_plain.txt"))
+    check_recorded("wordfreq", wordfreq_full)
     no_corpus = np.fromiter((w not in wordfreq_full for w in words),
                             dtype=bool, count=n)
     binary_zero = np.ones(n, dtype=bool)
@@ -432,7 +459,12 @@ def main() -> int:
     print(f"[evidence] {ev['universe_rows']:,} rows × {len(ev['detectors'])} "
           f"binary detectors + tier + screen; {ev['binary_pattern_count']:,} "
           "distinct binary patterns")
-    print(f"[evidence] EOL reproduction: all shared-frame totals exact")
+    held = [k for k, v in ev["eol_reproduction"].items()
+            if isinstance(v, dict) and v.get("comparable", True)]
+    moved = [k for k, v in ev["eol_reproduction"].items()
+             if isinstance(v, dict) and not v.get("comparable", True)]
+    print(f"[evidence] EOL reproduction: {len(held)} shared-frame totals "
+          f"exact; {len(moved)} not comparable (another input)")
     print(f"[evidence] SR2 reading A {ev['sr2']['reading_a_pct']}% | "
           f"reading-B upper bound {ev['sr2']['reading_b_upper_pct']}% "
           f"(bar 50%)")

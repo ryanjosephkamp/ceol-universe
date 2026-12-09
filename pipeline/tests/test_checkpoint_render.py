@@ -78,3 +78,35 @@ def test_the_documents_name_no_folder(tmp_path):
     ctx = _ctx(tmp_path)
     text = "".join(p.read_text() for p in R.render_all(ctx))
     assert str(tmp_path) not in text
+
+
+def test_a_cut_drafts_its_new_pins_apart_from_the_withheld_ones(tmp_path):
+    ctx = _ctx(tmp_path)
+    write_json(ctx.ckpt.path("resolved.json"), {"sources": [
+        {"source": "open_panel", "version": "2027-07",
+         "release_date": "2027-07-02", "files": [{}]},
+        {"source": "other_panel", "version": "1", "unchanged": True},
+        {"source": "hidden_list", "version": "ed-2027", "files": [{}]}]})
+    f = {"bytes": 3, "role": None, "provider_checksum": None, "url": "u",
+         "retrieved": "2027-08-01"}
+    write_json(ctx.ckpt.path("fetch.json"), {"files": [
+        {**f, "source": "open_panel", "version": "2027-07", "name": "open.txt",
+         "sha256": "1" * 64, "archive_path": "open/2027-07/open.txt"},
+        {**f, "source": "other_panel", "version": "1", "name": "other.txt",
+         "sha256": "2" * 64},
+        {**f, "source": "hidden_list", "version": "ed-2027", "name": "h.txt",
+         "sha256": "3" * 64, "archive_path": "hidden/h.txt"}]})
+    write_json(ctx.ckpt.path("done", "03-archive.json"),
+               {"finished": "2027-08-01T12:00:00+00:00"})
+    paths = R.render_all(ctx)
+    public = ctx.ckpt.path("REGISTRY.draft.toml").read_text()
+    private = ctx.ckpt.path("private", "withheld.draft.toml").read_text()
+    assert '# open_panel\n[[source.pin]]\nversion = "2027-07"' in public
+    assert "archived = 2027-08-01" in public
+    assert "other_panel" not in public
+    for secret in ("hidden", "ed-2027", "h.txt"):
+        assert secret not in public
+    assert '# hidden_list\n[[source.pin]]\nversion = "ed-2027"' in private
+    assert ctx.ckpt.path("private", "withheld.draft.toml") in paths
+    review = ctx.ckpt.path("REVIEW.md").read_text()
+    assert "Append the new pins in REGISTRY.draft.toml" in review

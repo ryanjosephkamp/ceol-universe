@@ -43,12 +43,45 @@ def test_a_set_is_held_to_the_sha256s_and_count_its_meta_records(dirs):
         B.check_recorded("scowl", {"o'clock", "apple", "river"})
 
 
-def test_the_wiktionary_set_is_held_to_its_count_of_entries(dirs):
+def test_the_wiktionary_set_is_held_to_its_count_and_full_list(dirs):
     mine, _ = dirs
     sha = _write(mine, "wiktionary_english.txt", "o'clock\n")
-    _write(mine, "wiktionary_english.meta.json", json.dumps(
-        {"derived_sha256": sha, "english_entries_all": 2}))
+    full = _write(mine, "wiktionary_english_all.txt", "apple\no'clock\n")
+    meta = {"derived_sha256": sha, "english_entries_all": 2,
+            "english_all_sha256": full}
+    _write(mine, "wiktionary_english.meta.json", json.dumps(meta))
     assert B.check_recorded("wiktionary_english", {"o'clock", "apple"}) == 2
+    # the same count, other entries
+    _write(mine, "wiktionary_english_all.txt", "apple\nriver\n")
+    with pytest.raises(RuntimeError, match="wiktionary_english_all.txt"):
+        B.check_recorded("wiktionary_english", {"river", "apple"})
+
+
+def test_a_reproduction_holds_the_full_list_to_the_census_record(dirs):
+    mine, _ = dirs
+    record = json.loads(B.WIKTIONARY_CENSUS.read_text())
+    sha = _write(mine, "wiktionary_english.txt", "o'clock\n")
+    _write(mine, "wiktionary_english_all.txt", "apple\n")
+    _write(mine, "wiktionary_english.meta.json", json.dumps(
+        {"derived_sha256": sha, "english_entries_all": 1}))
+    assert record["anchor"]["english_all"]["sha256"] != \
+        hashlib.sha256(b"apple\n").hexdigest()
+    with pytest.raises(RuntimeError, match="wiktionary_english_all.txt"):
+        B.check_recorded("wiktionary_english", {"apple"})
+
+
+def test_a_screened_set_is_not_the_input_the_eol_read(dirs):
+    mine, eol = dirs
+    _write(eol, "wiktionary_english.meta.json", json.dumps(
+        {"artifact_sha256": "a" * 64}))
+    _write(mine, "wiktionary_english.meta.json", json.dumps(
+        {"artifact_sha256": "a" * 64, "screens": {
+            "maturity": {"pending": 0}, "maintainer": {"keys_left": 0}}}))
+    assert B.same_input("wiktionary_english")
+    _write(mine, "wiktionary_english.meta.json", json.dumps(
+        {"artifact_sha256": "a" * 64, "screens": {
+            "maturity": {"pending": 3}, "maintainer": {"keys_left": 0}}}))
+    assert not B.same_input("wiktionary_english")
 
 
 def test_the_reproduction_is_held_only_on_the_input_the_eol_read(dirs):

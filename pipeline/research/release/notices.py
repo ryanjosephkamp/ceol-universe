@@ -69,6 +69,7 @@ def scowl_folder() -> str:
 def wiktionary_lead() -> str:
     """The Wiktionary section's first sentence, naming the runs the pin
     read (the open subset quotes it as the section's lead-in)."""
+    pin_sources.wiktionary_dump()          # a pages-articles dump
     english = pin_sources.run_date("wiktionary_english")
     titles = pin_sources.run_date("wiktionary_titles")
     spaced = pin_sources.spaced_run_date()
@@ -76,16 +77,19 @@ def wiktionary_lead() -> str:
             f"{pin_sources.us_date(english)}" if english == titles else
             f"pages-articles dump of the run of {pin_sources.us_date(english)} "
             f"and all-titles list of the run of {pin_sources.us_date(titles)}")
-    fields = ("The fields `wiktionary_english`, `wikt_title_screen`, "
-              "`wikt_title_any`, `wk_proper_noun`, and `wk_flags`")
     where = "(https://dumps.wikimedia.org/enwiktionary/)"
     if spaced == english:
-        return (f"{fields}, and the listing of the spaced rows, are derived "
-                f"from the English Wiktionary's {runs} {where}.")
-    # a checkpoint keeps the previous pin's spaced rows, and their listing
-    return (f"{fields} are derived from the English Wiktionary's {runs}, and "
-            "the listing of the spaced rows from its pages-articles dump of "
-            f"the run of {pin_sources.us_date(spaced)} {where}.")
+        return ("The fields `wiktionary_english`, `wikt_title_screen`, "
+                "`wikt_title_any`, `wk_proper_noun`, and `wk_flags`, and the "
+                "listing of the spaced rows, are derived from the English "
+                f"Wiktionary's {runs} {where}.")
+    # a checkpoint keeps the previous pin's spaced rows, with their fields
+    # (`wk_proper_noun` and `wk_flags` are set on the spaced rows alone)
+    return ("The fields `wiktionary_english`, `wikt_title_screen`, and "
+            "`wikt_title_any` are derived from the English Wiktionary's "
+            f"{runs}, and the fields `wk_proper_noun` and `wk_flags`, and the "
+            "listing of the spaced rows, from its pages-articles dump of the "
+            f"run of {pin_sources.us_date(spaced)} {where}.")
 
 
 def scowl_heading() -> str:

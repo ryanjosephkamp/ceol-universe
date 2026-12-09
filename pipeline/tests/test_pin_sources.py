@@ -134,9 +134,11 @@ def test_the_notices_name_the_run_of_the_spaced_rows_apart(tmp_path, monkeypatch
     path.write_text(json.dumps(record))
     monkeypatch.setattr(P, "RECORD", path)
     lead = N.wiktionary_lead()
-    assert "all-titles list of the run of December 1, 2026, and the listing " \
-           "of the spaced rows from its pages-articles dump of the run of " \
-           "August 1, 2026 (" in lead
+    assert "`wikt_title_any` are derived from the English Wiktionary's " \
+           "pages-articles dump and all-titles list of the run of December 1, " \
+           "2026, and the fields `wk_proper_noun` and `wk_flags`, and the " \
+           "listing of the spaced rows, from its pages-articles dump of the " \
+           "run of August 1, 2026 (" in lead
     wk = O.notice_sections()[0]
     assert wk["lead"] == lead
     assert f"dump of December 2026 (the file with sha256 `{'ab' * 32}`)" in wk["new"]
@@ -162,3 +164,13 @@ def test_step_4_records_the_run_of_the_carried_spaced_rows(tmp_path):
             "spaced_rows": {"version": "20260801", "sha256": "cd" * 32}}}}))
     assert S.previous_spaced_rows(ctx) == {"version": "20260801",
                                            "sha256": "cd" * 32}
+
+
+def test_a_content_file_export_is_left_to_a_person(tmp_path):
+    path = tmp_path / "pin_sources.json"
+    path.write_text(json.dumps({"checkpoint": "2027-08-01", "sources": {
+        "wiktionary_english": {"version": "20270701", "files": [
+            {"name": "SHA256SUMS", "sha256": "ab" * 32, "role": "sha256sums"},
+            {"name": "part-1", "sha256": "cd" * 32, "role": "part"}]}}}))
+    with pytest.raises(ValueError, match="Content File Export"):
+        P.wiktionary_dump(path)

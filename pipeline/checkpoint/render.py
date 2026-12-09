@@ -139,16 +139,18 @@ def review(ctx, needs: dict) -> str:
 
 
 def moved_lines(ctx, changes: dict) -> list[str]:
-    """The sources at a new version (the published ones by name) and the
-    number of derived sets that differ from the previous pin's."""
-    withheld = {s.id for s in ctx.registry if s.withheld} \
+    """The sources at a new version (the published ones by name, any other
+    by count) and the number of derived sets that differ from the previous
+    pin's."""
+    published = {s.id for s in ctx.registry if not s.withheld} \
         if ctx.registry is not None else set()
     out = []
     for sid, v in sorted(changes.get("versions", {}).items()):
-        if sid not in withheld:
+        if sid in published:
             out.append(f"- {sid}: version {v['before']} at the previous pin, "
                        f"{v['now']} now.")
-    hidden = sum(1 for sid in changes.get("versions", {}) if sid in withheld)
+    hidden = sum(1 for sid in changes.get("versions", {})
+                 if sid not in published)
     if hidden:
         out.append(f"- {hidden} withheld source(s) at a new version.")
     out.append(f"- {len(changes.get('sets', {}))} derived set(s) differ from "
@@ -197,9 +199,53 @@ def needs_person(ctx) -> dict:
     if measured.get("candidates"):
         items.append(f"{measured['candidates']:,} candidate strings: whether to "
                      "build a new universe version that admits them.")
+    if ctx.mode == "run" and any(not s.get("unchanged")
+                                 for s in resolved.get("sources", [])):
+        items.append("Append the new pins in REGISTRY.draft.toml to "
+                     "registry/sources.toml (and private/withheld.draft.toml, "
+                     "where it exists, to the private overlay) and commit them, "
+                     "so the next cut compares with this one and its maturity "
+                     "rule can read this cut's dump.")
     items.append("Every outward step: the Hugging Face upload, the card, the "
                  "site, and the DOI. The command publishes nothing.")
     return {"items": items}
+
+
+def registry_drafts(ctx) -> dict[str, str]:
+    """The registry's new pins for each source this cut read at a new
+    version, in the registry's own layout: the published sources' for
+    `registry/sources.toml`, the withheld sources' for the private overlay.
+    A person appends them, so that the next cut compares with this one and
+    its maturity rule can read this cut's dump."""
+    import datetime as dt
+    from .registry import Pin, PinFile, pin_toml
+    resolved = {s["source"]: s for s in
+                _maybe(ctx.ckpt.path("resolved.json")).get("sources", [])}
+    fetched = _maybe(ctx.ckpt.path("fetch.json")).get("files", [])
+    archived = _maybe(ctx.ckpt.path("done", "03-archive.json")).get("finished")
+    blocks = {"published": [], "withheld": []}
+    for sid in sorted({f["source"] for f in fetched}):
+        item = resolved.get(sid, {})
+        if item.get("unchanged") or ctx.registry is None or sid not in \
+                {s.id for s in ctx.registry}:
+            continue
+        files = [f for f in fetched if f["source"] == sid]
+        release = item.get("release_date")
+        pin = Pin(version=item["version"],
+                  release_date=dt.date.fromisoformat(release) if release else None,
+                  retrieved=min(dt.date.fromisoformat(f["retrieved"]) for f in files),
+                  archived=dt.date.fromisoformat(archived[:10]) if archived else None,
+                  files=tuple(PinFile(name=f["name"], sha256=f["sha256"],
+                                      bytes=f["bytes"], role=f.get("role"),
+                                      provider_checksum=f.get("provider_checksum"),
+                                      url=f.get("url"),
+                                      archive_path=f.get("archive_path"))
+                              for f in files))
+        kind = "withheld" if ctx.registry[sid].withheld else "published"
+        blocks[kind].append(pin_toml(sid, pin))
+    head = (f"# The pins of the checkpoint of {ctx.ckpt.cut.isoformat()}: append "
+            "each block after its source's last pin.\n\n")
+    return {k: head + "\n".join(v) for k, v in blocks.items() if v}
 
 
 def render_all(ctx) -> list[Path]:
@@ -208,4 +254,13 @@ def render_all(ctx) -> list[Path]:
     log.write_text(changelog(ctx), encoding="utf-8")
     rev = ctx.ckpt.path("REVIEW.md")
     rev.write_text(review(ctx, needs), encoding="utf-8")
-    return [log, rev]
+    out = [log, rev]
+    if ctx.mode == "run":
+        drafts = registry_drafts(ctx)
+        places = {"published": ctx.ckpt.path("REGISTRY.draft.toml"),
+                  "withheld": ctx.ckpt.path("private", "withheld.draft.toml")}
+        for kind, text in drafts.items():
+            places[kind].parent.mkdir(parents=True, exist_ok=True)
+            places[kind].write_text(text, encoding="utf-8")
+            out.append(places[kind])
+    return out

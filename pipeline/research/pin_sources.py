@@ -113,6 +113,19 @@ def run_date(source_id: str = "wiktionary_english",
     return _run_date(source_id, version(source_id, path))
 
 
+def wiktionary_dump(path: Path | None = None) -> dict:
+    """The pages-articles dump the English Wiktionary's single-word fields
+    were read from. A MediaWiki Content File Export (its parts and their
+    SHA256SUMS) is refused: the documents name a pages-articles dump, and
+    their wording for an export is a person's to write."""
+    files = source("wiktionary_english", path).get("files", [])
+    if any(f.get("role") in ("sha256sums", "part") for f in files):
+        raise ValueError("the English Wiktionary input is a Content File "
+                         "Export; the documents name a pages-articles dump, "
+                         "and their wording for an export is a person's")
+    return pinned_file("wiktionary_english", path=path)
+
+
 def spaced_rows(path: Path | None = None) -> dict:
     """The Wiktionary run the spaced rows' listing was derived from, and
     its dump's sha256. A checkpoint keeps the previous pin's spaced rows, so
@@ -122,7 +135,7 @@ def spaced_rows(path: Path | None = None) -> dict:
     if "spaced_rows" in src:
         return src["spaced_rows"]
     return {"version": src["version"],
-            "sha256": pinned_file("wiktionary_english", path=path)["sha256"]}
+            "sha256": wiktionary_dump(path)["sha256"]}
 
 
 def spaced_run_date(path: Path | None = None) -> dt.date:

@@ -500,7 +500,7 @@ def notice_sections() -> tuple[dict, ...]:
     carried verbatim, but for the paragraph each `drop` names."""
     from research.release import notices as N
     scowl = pin_sources.version("scowl")
-    dump = pin_sources.pinned_file("wiktionary_english")
+    dump = pin_sources.wiktionary_dump()
     month = pin_sources.month_year(pin_sources.run_date("wiktionary_english"))
     spaced = pin_sources.spaced_rows()
     if spaced["sha256"] == dump["sha256"]:
@@ -511,13 +511,14 @@ def notice_sections() -> tuple[dict, ...]:
                       f"(the file with sha256 `{dump['sha256']}`; "
                       "https://dumps.wikimedia.org/enwiktionary/).")
     else:
-        # a checkpoint keeps the previous pin's multiword rows
-        wiktionary = ("The fields `wiktionary_english`, `wk_proper_noun`, and "
-                      "`wk_flags`, and the name `wiktionary_english` in "
-                      "`listed_by`, are derived from the English Wiktionary's "
-                      f"pages-articles dump of {month} (the file with sha256 "
-                      f"`{dump['sha256']}`), and the listing of the multiword "
-                      "rows from its pages-articles dump of "
+        # a checkpoint keeps the previous pin's multiword rows, with their
+        # fields (`wk_proper_noun` and `wk_flags` are set on them alone)
+        wiktionary = ("The field `wiktionary_english` and the name "
+                      "`wiktionary_english` in `listed_by` are derived from "
+                      f"the English Wiktionary's pages-articles dump of {month} "
+                      f"(the file with sha256 `{dump['sha256']}`), and the "
+                      "fields `wk_proper_noun` and `wk_flags`, and the listing "
+                      "of the multiword rows, from its pages-articles dump of "
                       f"{pin_sources.month_year(pin_sources.spaced_run_date())} "
                       f"(the file with sha256 `{spaced['sha256']}`; "
                       "https://dumps.wikimedia.org/enwiktionary/).")
@@ -726,10 +727,10 @@ def wiktionary_dumps() -> str:
 
 def others_gap(outside: dict) -> str:
     """How many strings the open lists other than WordNet hold that are not
-    rows: "none" at the pin of November 14, 2026; a new checkpoint keeps
-    that pin's rows, so a list's new strings are candidates, not rows."""
-    n = sum(v for k, v in outside.get("by_list", {}).items() if k != "wordnet")
-    return "none" if n == 0 else f"{n:,} such strings (candidates for a later version)"
+    rows, each counted once: none at the pin of November 14, 2026; a
+    checkpoint keeps the previous pin's rows, so a list can hold more."""
+    n = outside.get("others_not_rows", 0)
+    return "none" if n == 0 else f"{n:,} such strings"
 
 
 def render_card(rec: dict) -> str:
@@ -867,6 +868,7 @@ def outside_counts(version, allow_recorded: bool = False) -> dict:
         return {**json.loads(RECORD.read_text(encoding="utf-8"))["outside"], "source": "recorded"}
     words = set(version["word"].to_pylist())
     out = {}
+    others: set[str] = set()
     for name, fs in files.items():
         s = set()
         for f in fs:
@@ -876,19 +878,26 @@ def outside_counts(version, allow_recorded: bool = False) -> dict:
             with open(spaced / multi[name], encoding="utf-8") as fh:
                 s |= {json.loads(l)["key"] for l in fh if l.strip()}
         out[name] = len(s - words)
+        if name != "wordnet":
+            others |= s - words
     tiers = DERIVED_DIR / "scowl_tiers_ceol.tsv"
     with open(tiers, encoding="utf-8") as fh:
         sc = {l.split("\t")[0] for l in fh if 10 <= int(l.rstrip("\n").split("\t")[1]) <= SCOWL_MAX}
     out["scowl"] = len(sc - words)
+    others |= sc - words
     if pin_sources.checkpoint() is None and \
             any(v for k, v in out.items() if k != "wordnet"):
         # a checkpoint keeps the previous pin's rows, and the card counts
         # a list's new strings (others_gap)
         raise OpenSubsetError("an open list other than WordNet holds strings "
                               "outside the version; the card says none does")
-    return {"by_list": out, "wordnet_not_rows": out["wordnet"],
-            "note": "strings each open list holds under the CEOL grammar "
-                    "that are not rows of the version"}
+    result = {"by_list": out, "wordnet_not_rows": out["wordnet"],
+              "note": "strings each open list holds under the CEOL grammar "
+                      "that are not rows of the version"}
+    if pin_sources.checkpoint() is not None:
+        # the strings the other open lists hold that are not rows, each once
+        result["others_not_rows"] = len(others)
+    return result
 
 
 def rerender_card(out_dir: Path) -> dict:

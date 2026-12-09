@@ -277,7 +277,11 @@ def registered_without_edits(http, account: str) -> None:
         raise ScreenError("an account in the maintainer file is not "
                           "registered on the wiki by the API's answer; a "
                           "person checks the account name")
-    if user.get("editcount", 0) != 0:
+    count = user.get("editcount")
+    if type(count) is not int:
+        raise ScreenError("the API's answer gives no edit count for an "
+                          "account in the maintainer file")
+    if count != 0:
         raise ScreenError("an account in the maintainer file has edits by its "
                           "edit count but none in its contributions; a person "
                           "checks it (deleted or hidden edits)")

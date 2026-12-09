@@ -499,6 +499,7 @@ def step_derive(ctx: Context) -> list[Path]:
         src = next(iter(files[sid]["files"].values()))
         expect = files[sid].get("derived_sha256") or EOL_DERIVED_PINS[sid][0]
         lists[sid] = {"raw": src["path"], "out": str(lists_dir / f"{sid}.txt"),
+                      "raw_sha256": src["sha256"],
                       "derived_sha256": expect if ctx.mode == "reproduce" else None,
                       # the EOL's own meta for the list this one stands in for
                       "openlist_meta": str(Path(ctx.eol_repo) / ".cache" /
@@ -683,6 +684,8 @@ def step_measure(ctx: Context) -> list[Path]:
     if ctx.mode == "run":
         record["candidates"] = read_json(ctx.ckpt.path("changes.json"))["candidates"]
     write_json(rows, record)
+    if ctx.mode == "run":
+        return [out, rows, ctx.ckpt.path("changes.json")]
     return [out, rows]
 
 
@@ -694,14 +697,25 @@ MEASURED_SETS = tuple(n for n in CENSUS_FILES if not n.endswith(".meta.json")) +
 
 
 def version_changes(ctx: Context) -> dict[str, dict]:
-    """Each source this cut reads at a version other than its pin's."""
+    """Each source this cut reads at a version other than the previous
+    pin's: a published source's version as the previous pin's own record
+    names it (research/pin_sources.py; the pin of November 14, 2026 where
+    it has none), a withheld source's as the registry's last pin does."""
+    from research import pin_sources
+    previous = pin_sources.record(Path(ctx.previous_pin) / "pin_sources.json")[
+        "sources"] if ctx.previous_pin is not None else {}
     out = {}
     for item in read_json(ctx.ckpt.path("resolved.json"))["sources"]:
-        if item.get("unchanged"):
+        sid = item["source"]
+        if sid in previous:
+            before = previous[sid]["version"]
+        elif item.get("unchanged"):
             continue
-        pin = ctx.registry[item["source"]].pin
-        out[item["source"]] = {"before": pin.version if pin else None,
-                               "now": item["version"]}
+        else:
+            pin = ctx.registry[sid].pin
+            before = pin.version if pin else None
+        if before != item["version"]:
+            out[sid] = {"before": before, "now": item["version"]}
     return out
 
 

@@ -30,11 +30,16 @@ PLAIN = re.compile(r"[a-z]+")
 
 
 def derive_word_list(raw: Path, out: Path,
-                     openlist_meta: Path | None = None) -> dict:
+                     openlist_meta: Path | None = None,
+                     raw_sha256: str | None = None) -> dict:
     """The OpenList's derivation of a plain word list, with a meta beside it
     (`<source>.meta.json`: its count and sha256s, and the OpenList's own
     derived sha256 for the list it stands in for, where its meta names
-    one)."""
+    one). A raw file whose sha256 is not `raw_sha256` is refused."""
+    from .layout import sha256_file
+    if raw_sha256 is not None and sha256_file(raw) != raw_sha256:
+        raise RuntimeError(f"{Path(out).stem}: the raw list's sha256 is not "
+                           "the one the fetch recorded")
     words: set[str] = set()
     with open(raw, encoding="utf-8") as f:
         for line in f:
@@ -79,7 +84,8 @@ def run(plan: dict, log=print) -> dict:
         census_sources.SCOWL_ARCHIVE = plan["scowl_archive"]
     for sid, spec in plan.get("lists", {}).items():
         results[sid] = derive_word_list(Path(spec["raw"]), Path(spec["out"]),
-                                        spec.get("openlist_meta"))
+                                        spec.get("openlist_meta"),
+                                        spec.get("raw_sha256"))
         expect = spec.get("derived_sha256")
         if expect and results[sid]["derived_sha256"] != expect:
             raise RuntimeError(f"{sid}: the derived list's sha256 is not the "

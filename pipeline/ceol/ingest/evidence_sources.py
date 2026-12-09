@@ -148,6 +148,11 @@ def ingest_scowl_tiers() -> dict:
                 lower += 1
             else:
                 higher += 1
+    from research import pin_sources
+    if not comparable and pin_sources.checkpoint() is None:
+        # a reproduction reads the EOL's own archive
+        raise RuntimeError("scowl: not the archive the EOL's tier map was "
+                           "derived from, by the 2 metas")
     if comparable and (higher or eol_only):
         raise RuntimeError(
             f"scowl tiers must never exceed the EOL's on shared words "
