@@ -39,7 +39,7 @@ SOURCE_KEYS = {"id", "name", "kind", "family", "status", "cadence", "resolve",
                "license", "license_reading", "decisions", "derived", "notes",
                "pin", "dump_file", "locale", "package", "url"}
 PIN_KEYS = {"version", "release_date", "retrieved", "archived", "files",
-            "notes", "derived_sha256"}
+            "notes", "derived_sha256", "checkpoint"}
 FILE_KEYS = {"name", "role", "sha256", "bytes", "provider_checksum", "url",
              "archive_path"}
 #: what only the private overlay may give for a withheld source
@@ -74,6 +74,14 @@ class Pin:
     files: tuple[PinFile, ...] = ()
     notes: str | None = None
     derived_sha256: str | None = None
+    #: the cut date of the checkpoint that pinned it, where one did
+    checkpoint: dt.date | None = None
+
+    @property
+    def adopted(self) -> dt.date:
+        """The day the pin took effect: its checkpoint's cut date, else the
+        day it was retrieved."""
+        return self.checkpoint or self.retrieved
 
 
 @dataclass
@@ -101,9 +109,10 @@ class Source:
         return self.pins[-1] if self.pins else None
 
     def pin_on(self, day: dt.date) -> Pin | None:
-        """The last pin retrieved on or before `day`: what a pin built on
-        that day read, whatever was pinned after it."""
-        earlier = [p for p in self.pins if p.retrieved <= day]
+        """The last pin adopted on or before `day` (a checkpoint's pin on its
+        cut date, any other on the day it was retrieved): what a pin built
+        on that day read, whatever was pinned after it."""
+        earlier = [p for p in self.pins if p.adopted <= day]
         return earlier[-1] if earlier else None
 
 
@@ -174,7 +183,9 @@ def _pin(raw: dict, where: str) -> Pin:
                              if "release_date" in raw else None),
                archived=(_date(raw["archived"], f"{where} archived")
                          if "archived" in raw else None),
-               files=files, notes=raw.get("notes"), derived_sha256=ds)
+               files=files, notes=raw.get("notes"), derived_sha256=ds,
+               checkpoint=(_date(raw["checkpoint"], f"{where} checkpoint")
+                           if "checkpoint" in raw else None))
 
 
 def _source(raw: dict, where: str) -> Source:
@@ -298,6 +309,8 @@ def pin_toml(source_id: str, pin: Pin) -> str:
     lines.append(f"retrieved = {_toml_value(pin.retrieved)}")
     if pin.archived:
         lines.append(f"archived = {_toml_value(pin.archived)}")
+    if pin.checkpoint:
+        lines.append(f"checkpoint = {_toml_value(pin.checkpoint)}")
     for f in pin.files:
         lines.append("[[source.pin.files]]")
         for key in ("name", "role", "sha256", "bytes", "provider_checksum",

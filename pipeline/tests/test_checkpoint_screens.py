@@ -257,6 +257,8 @@ def test_a_history_the_api_cannot_give_whole_stops_the_screen(pages, message):
     ({"query": {"usercontribs": []}}, {"userid": 5, "editcount": 3},
      "has edits"),
     ({"query": {"usercontribs": []}}, {"userid": 5}, "no edit count"),
+    ({"query": {"usercontribs": []}}, {"userid": None, "editcount": 0},
+     "not registered"),
 ])
 def test_an_answer_without_contributions_stops_the_screen(answer, user, message):
     class Api:

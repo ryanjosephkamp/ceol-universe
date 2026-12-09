@@ -53,10 +53,24 @@ WORDFREQ_METADATA_SHA256 = {
 }
 
 
+#: the sha256 of each SCOWL archive whose `Copyright` file and ENABLE readme
+#: (at ENABLE_LINES) the review read; another archive's texts are for a
+#: person to read, since a line range read from it could quote other text
+SCOWL_READ = {
+    "2020.12.07": "5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc",
+}
+
+
 def scowl_tar() -> tuple[str, list[Path], str]:
     """SCOWL's archive as the pin reads it: its name, where to look for it,
     and its sha256, from the pin's record (research/pin_sources.py)."""
     f = pin_sources.pinned_file("scowl")
+    version = pin_sources.version("scowl")
+    if SCOWL_READ.get(version) != f["sha256"]:
+        raise SystemExit(f"SCOWL {version}: no license text was read for this "
+                         "archive; a person reads its Copyright file and the "
+                         "ENABLE readme's lines and records the archive's "
+                         "sha256 in SCOWL_READ")
     return (f["name"], [CEOL_RAW / f["name"], EOL_RAW / f["name"]],
             f["sha256"])
 

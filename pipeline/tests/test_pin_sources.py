@@ -174,3 +174,31 @@ def test_a_content_file_export_is_left_to_a_person(tmp_path):
             {"name": "part-1", "sha256": "cd" * 32, "role": "part"}]}}}))
     with pytest.raises(ValueError, match="Content File Export"):
         P.wiktionary_dump(path)
+
+
+def test_two_runs_of_one_month_are_told_apart_on_the_card(tmp_path, monkeypatch):
+    from research.release import open_subset as O
+    record = P.record(tmp_path / "absent.json")
+    spaced = P.spaced_rows(tmp_path / "absent.json")
+    record["sources"]["wiktionary_english"]["version"] = "20260820"
+    record["sources"]["wiktionary_english"]["files"][0]["sha256"] = "ab" * 32
+    record["sources"]["wiktionary_english"]["spaced_rows"] = spaced
+    path = tmp_path / "pin_sources.json"
+    path.write_text(json.dumps(record))
+    monkeypatch.setattr(P, "RECORD", path)
+    assert O.wiktionary_dumps() == ("the Wikimedia pages-articles dumps of "
+                                    "August 20, 2026, and of August 1, 2026 "
+                                    "for the multiword rows")
+
+
+def test_scowl_s_notices_come_only_from_an_archive_whose_texts_were_read(
+        tmp_path, monkeypatch):
+    from research.release import notices as N
+    record = P.record(tmp_path / "absent.json")
+    record["sources"]["scowl"]["version"] = "2026.01.01"
+    record["sources"]["scowl"]["files"][0]["sha256"] = "ab" * 32
+    path = tmp_path / "pin_sources.json"
+    path.write_text(json.dumps(record))
+    monkeypatch.setattr(P, "RECORD", path)
+    with pytest.raises(SystemExit, match="SCOWL 2026.01.01: no license text"):
+        N.scowl_tar()

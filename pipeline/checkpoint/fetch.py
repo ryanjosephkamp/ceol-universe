@@ -276,7 +276,7 @@ def archive_registry(registry, roots, pending_dir: Path, http,
     entries, rehashed = [], []
     with tempfile.TemporaryDirectory() as tmp:
         for source in registry:
-            for pin in source.pins:
+            for n, pin in enumerate(source.pins):
                 for f in pin.files:
                     if not f.archive_path:
                         continue
@@ -289,7 +289,8 @@ def archive_registry(registry, roots, pending_dir: Path, http,
                         rehashed.append(f.archive_path)
                         continue
                     if f.url:
-                        folder = Path(tmp) / source.id
+                        # each pin's files apart: 2 pins can share a name
+                        folder = Path(tmp) / source.id / str(n)
                         fetch_one(http, {"name": f.name, "url": f.url,
                                          "bytes": f.bytes,
                                          "provider_checksum": f.provider_checksum},

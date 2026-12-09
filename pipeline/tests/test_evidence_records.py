@@ -95,8 +95,12 @@ def test_the_reproduction_is_held_only_on_the_input_the_eol_read(dirs):
     _write(mine, "hunspell_en_US.meta.json", json.dumps(
         {"artifact_sha256": "a" * 64, "aff_sha256": "c" * 64}))
     assert not B.same_input("hunspell_en_US")
-    # a source the EOL has no meta for is never comparable
-    assert not B.same_input("wordnet")
+    # a meta that is absent, or names no artifact, is not a difference
+    with pytest.raises(RuntimeError, match="no meta"):
+        B.same_input("wordnet")
+    _write(mine, "hunspell_en_US.meta.json", json.dumps({"aff_sha256": "b" * 64}))
+    with pytest.raises(RuntimeError, match="lacks artifact_sha256"):
+        B.same_input("hunspell_en_US")
 
 
 def test_an_own_list_is_comparable_when_it_is_the_list_the_eol_derived(dirs):

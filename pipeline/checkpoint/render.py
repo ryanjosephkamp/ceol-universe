@@ -175,10 +175,10 @@ def needs_person(ctx) -> dict:
            for s in resolved.get("sources", [])):
         items.append("A tournament list may have a new edition: a person "
                      "decides (it would be withheld in any case).")
-    withheld = {s.id for s in ctx.registry if s.withheld} \
+    published = {s.id for s in ctx.registry if not s.withheld} \
         if ctx.registry is not None else set()
     for s in resolved.get("sources", []):
-        if s["source"] in withheld:
+        if s["source"] not in published:
             continue                      # named by count only
         if not s.get("unchanged") and s.get("files"):
             items.append(f"Read {s['source']}'s license for version "
@@ -235,6 +235,7 @@ def registry_drafts(ctx) -> dict[str, str]:
                   release_date=dt.date.fromisoformat(release) if release else None,
                   retrieved=min(dt.date.fromisoformat(f["retrieved"]) for f in files),
                   archived=dt.date.fromisoformat(archived[:10]) if archived else None,
+                  checkpoint=ctx.ckpt.cut,
                   files=tuple(PinFile(name=f["name"], sha256=f["sha256"],
                                       bytes=f["bytes"], role=f.get("role"),
                                       provider_checksum=f.get("provider_checksum"),

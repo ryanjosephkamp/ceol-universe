@@ -132,8 +132,13 @@ def ingest_scowl_tiers() -> dict:
     # same archive (its meta's artifact sha256), recorded otherwise.
     eol_derived = EOL_REPO / ".cache" / "sources" / "derived"
     eol_meta = eol_derived / "scowl.meta.json"
-    comparable = eol_meta.exists() and json.loads(
-        eol_meta.read_text(encoding="utf-8")).get("artifact_sha256") == sha
+    eol_sha = json.loads(eol_meta.read_text(encoding="utf-8")).get(
+        "artifact_sha256") if eol_meta.exists() else None
+    if eol_sha is None:
+        # only a recorded difference makes the comparison not comparable
+        raise RuntimeError("scowl: the EOL's meta names no archive, so its "
+                           "tier map cannot be compared")
+    comparable = eol_sha == sha
     eol_tsv = eol_derived / "scowl_tiers.tsv"
     same = lower = higher = eol_only = 0
     with open(eol_tsv, encoding="utf-8") as f:

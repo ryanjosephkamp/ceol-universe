@@ -111,6 +111,29 @@ def test_a_pin_written_back_parses_to_the_same_pin():
     assert again == pin
 
 
+def test_a_checkpoint_s_pin_takes_effect_on_its_cut_date():
+    import dataclasses
+    import datetime as dt
+    reg = _registry()
+    src = reg["hunspell_en_US"]
+    first = src.pin
+    # retrieved after its cut (a cut run late), or before the pin it follows
+    late = dataclasses.replace(first, version="b" * 40,
+                               retrieved=dt.date(2026, 12, 9),
+                               checkpoint=dt.date(2026, 12, 5))
+    early = dataclasses.replace(first, version="c" * 40,
+                                retrieved=dt.date(2026, 11, 10),
+                                checkpoint=dt.date(2027, 6, 1))
+    src.pins = [first, late, early]
+    assert src.pin_on(dt.date(2026, 11, 14)) is first
+    assert src.pin_on(dt.date(2026, 12, 5)) is late
+    assert src.pin_on(dt.date(2027, 6, 1)) is early
+    text = "schema = 1\n" + _source_header(PUBLIC, "hunspell_en_US") + \
+        R.pin_toml("hunspell_en_US", late)
+    assert "checkpoint = 2026-12-05" in text
+    assert R.parse(tomllib.loads(text))["hunspell_en_US"].pin == late
+
+
 def _source_header(public: dict, sid: str) -> str:
     raw = next(s for s in public["source"] if s["id"] == sid)
     lines = ["[[source]]"]

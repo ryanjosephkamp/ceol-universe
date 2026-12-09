@@ -103,6 +103,7 @@ def test_a_cut_drafts_its_new_pins_apart_from_the_withheld_ones(tmp_path):
     private = ctx.ckpt.path("private", "withheld.draft.toml").read_text()
     assert '# open_panel\n[[source.pin]]\nversion = "2027-07"' in public
     assert "archived = 2027-08-01" in public
+    assert "checkpoint = 2027-08-01" in public
     assert "other_panel" not in public
     for secret in ("hidden", "ed-2027", "h.txt"):
         assert secret not in public
@@ -110,3 +111,10 @@ def test_a_cut_drafts_its_new_pins_apart_from_the_withheld_ones(tmp_path):
     assert ctx.ckpt.path("private", "withheld.draft.toml") in paths
     review = ctx.ckpt.path("REVIEW.md").read_text()
     assert "Append the new pins in REGISTRY.draft.toml" in review
+
+
+def test_a_license_action_names_only_a_published_source(tmp_path):
+    ctx = _ctx(tmp_path)
+    write_json(ctx.ckpt.path("resolved.json"), {"sources": [
+        {"source": "not_in_registry", "version": "v9", "files": [{}]}]})
+    assert "not_in_registry" not in json.dumps(R.needs_person(ctx))

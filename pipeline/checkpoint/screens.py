@@ -273,7 +273,9 @@ def registered_without_edits(http, account: str) -> None:
                 usprop="editcount")
     users = data["query"].get("users") or [{}]
     user = users[0]
-    if user.get("missing") or user.get("invalid") or "userid" not in user:
+    uid = user.get("userid")
+    if user.get("missing") or user.get("invalid") or type(uid) is not int \
+            or uid <= 0:
         raise ScreenError("an account in the maintainer file is not "
                           "registered on the wiki by the API's answer; a "
                           "person checks the account name")

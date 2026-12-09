@@ -134,23 +134,31 @@ def same_input(src: str) -> bool:
     """Whether this build's set of `src` was derived from the input file the
     EOL's evidence matrix measured: the 2 metas name the same artifact (and,
     for a hunspell dictionary, the same .aff). For a list the EOL derives,
-    whether the list read is the one its meta records."""
+    whether the list read is the one its meta records. A meta that is absent
+    or names no artifact raises: only a recorded difference answers no."""
     eol_meta_path = EOL_DERIVED / f"{src}.meta.json"
     if not eol_meta_path.exists():
-        return False
+        raise RuntimeError(f"{src}: the EOL has no meta for it, so its input "
+                           "cannot be compared")
     eol = _meta(eol_meta_path)
     if src in EOL_LISTS:
         # a checkpoint derives these lists itself, and its meta beside each
         # names the EOL's derived sha256 it stands in for
         want = eol.get("openlist_derived_sha256", eol.get("derived_sha256"))
+        if want is None:
+            raise RuntimeError(f"{src}: its meta names no derived sha256")
         return sha256_file(EOL_DERIVED / f"{src}.txt") == want
     mine = _meta(DERIVED_DIR / f"{src}.meta.json")
     keys = ("artifact_sha256", "aff_sha256") if src.startswith("hunspell_") \
         else ("artifact_sha256",)
+    absent = [k for k in keys if mine.get(k) is None or eol.get(k) is None]
+    if absent:
+        # only a recorded difference makes a detector not comparable
+        raise RuntimeError(f"{src}: a meta lacks {', '.join(absent)}, so its "
+                           "input cannot be compared with the EOL's")
     if screened_out(mine):
         return False                  # the same dump, less the screened keys
-    return all(mine.get(k) is not None and mine.get(k) == eol.get(k)
-               for k in keys)
+    return all(mine[k] == eol[k] for k in keys)
 
 
 def screened_out(meta: dict) -> bool:

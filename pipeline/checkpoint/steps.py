@@ -749,11 +749,13 @@ def set_changes(derived: Path, previous: Path) -> dict[str, dict]:
 
 
 def published_strings(ctx: Context, derived: Path) -> set[str]:
-    """Every string a published census source's derived sets list."""
+    """Every string a published census source's derived sets list. A screen
+    (the all-titles list of every language's entries) lists nothing; it is
+    a signal on rows (docs/UPKEEP.md §1)."""
     from .screens import english_keys, read_set
     out: set[str] = set()
     for sid in CENSUS:
-        if ctx.registry[sid].withheld:
+        if ctx.registry[sid].withheld or ctx.registry[sid].kind == "screen":
             continue
         out |= read_set(derived / f"{sid}.txt")
         out |= read_set(derived / f"{sid}_plain.txt")
@@ -836,6 +838,14 @@ def step_pin_release(ctx: Context) -> list[Path]:
            "--out", str(open_dir))
     outputs += sorted(p for p in open_dir.rglob("*") if p.is_file())
     outputs.append(_public_history(ctx, ws))
+    # the records the builds wrote beside their code, which later builds
+    # and the open subset read
+    records = {rec for _name, _module, rec, _keys in LAYERS} | {
+        "pipeline/research/features/features_manifest.json",
+        "pipeline/research/release/open_subset_v1.0.json"} | {
+        f"pipeline/research/release/release_{v}.json" for v in RELEASES}
+    outputs += sorted(ws.work / rec for rec in records
+                      if (ws.work / rec).exists())
     return outputs
 
 

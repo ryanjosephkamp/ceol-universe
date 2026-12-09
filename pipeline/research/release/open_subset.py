@@ -717,12 +717,18 @@ def card_values(rec: dict) -> dict[str, str]:
 
 def wiktionary_dumps() -> str:
     """The Wiktionary dumps the card's table of sources names."""
-    month = pin_sources.month_year(pin_sources.run_date("wiktionary_english"))
-    spaced = pin_sources.month_year(pin_sources.spaced_run_date())
-    if spaced == month:
-        return f"the Wikimedia pages-articles dump of {month}"
-    return (f"the Wikimedia pages-articles dumps of {month}, and of {spaced} "
-            "for the multiword rows")
+    run, spaced_run = (pin_sources.run_date("wiktionary_english"),
+                       pin_sources.spaced_run_date())
+    if pin_sources.spaced_rows()["sha256"] == \
+            pin_sources.wiktionary_dump()["sha256"]:
+        return ("the Wikimedia pages-articles dump of "
+                f"{pin_sources.month_year(run)}")
+    # 2 runs of one month are told apart by their dates
+    name = pin_sources.month_year if \
+        pin_sources.month_year(run) != pin_sources.month_year(spaced_run) \
+        else pin_sources.us_date
+    return (f"the Wikimedia pages-articles dumps of {name(run)}, and of "
+            f"{name(spaced_run)} for the multiword rows")
 
 
 def others_gap(outside: dict) -> str:
