@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:files="https://sourceforge.net/api/files.rdf#" xmlns:media="http://video.search.yahoo.com/mrss/" xmlns:doap="http://usefulinc.com/ns/doap#" xmlns:sf="https://sourceforge.net/api/sfelements.rdf#" version="2.0">
+  <channel xmlns:files="https://sourceforge.net/api/files.rdf#" xmlns:media="http://video.search.yahoo.com/mrss/" xmlns:doap="http://usefulinc.com/ns/doap#" xmlns:sf="https://sourceforge.net/api/sfelements.rdf#">
+    <title>English Speller Database</title>
+    <link>https://sourceforge.net</link>
+    <description><![CDATA[Files from English Speller Database ]]></description>
+    <pubDate>Sun, 06 Dec 2026 21:56:22 UT</pubDate>
+    <managingEditor>noreply@sourceforge.net (SourceForge.net)</managingEditor>
+    <docs>http://blogs.law.harvard.edu/tech/rss</docs>
+    <item>
+      <title><![CDATA[/SCOWL/2020.12.07/scowl-2020.12.07.tar.gz]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2020.12.07/scowl-2020.12.07.tar.gz/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2020.12.07/scowl-2020.12.07.tar.gz/download</guid>
+      <pubDate>Tue, 08 Dec 2020 01:21:20 UT</pubDate>
+      <description><![CDATA[/SCOWL/2020.12.07/scowl-2020.12.07.tar.gz]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">34244201</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">POSIX tar archive</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="application/x-gzip; charset=binary" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2020.12.07/scowl-2020.12.07.tar.gz/download" filesize="2569810"><media:hash algo="md5">dda7a18d86bc1d65856abf4656389429</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2020.12.07/README]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2020.12.07/README/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2020.12.07/README/download</guid>
+      <pubDate>Tue, 08 Dec 2020 01:21:20 UT</pubDate>
+      <description><![CDATA[/SCOWL/2020.12.07/README]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">34244200</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">text</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="text/plain; charset=utf-8" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2020.12.07/README/download" filesize="30809"><media:hash algo="md5">528f911f386ae19fd1becec1e19f01c7</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2020.12.07/scowl-2020.12.07.zip]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2020.12.07/scowl-2020.12.07.zip/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2020.12.07/scowl-2020.12.07.zip/download</guid>
+      <pubDate>Tue, 08 Dec 2020 01:21:20 UT</pubDate>
+      <description><![CDATA[/SCOWL/2020.12.07/scowl-2020.12.07.zip]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">34244202</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">text (Zip archive data)</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="application/zip; charset=binary" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2020.12.07/scowl-2020.12.07.zip/download" filesize="2704926"><media:hash algo="md5">dc991f30f95946f937a1699a24930356</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2019.10.06/scowl-2019.10.06.tar.gz]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2019.10.06/scowl-2019.10.06.tar.gz/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2019.10.06/scowl-2019.10.06.tar.gz/download</guid>
+      <pubDate>Mon, 07 Oct 2019 00:52:04 UT</pubDate>
+      <description><![CDATA[/SCOWL/2019.10.06/scowl-2019.10.06.tar.gz]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">31708267</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">POSIX tar archive</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="application/x-gzip; charset=binary" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2019.10.06/scowl-2019.10.06.tar.gz/download" filesize="2560603"><media:hash algo="md5">a2e116fa1f18b3a71452540162f955c8</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2019.10.06/scowl-2019.10.06.zip]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2019.10.06/scowl-2019.10.06.zip/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2019.10.06/scowl-2019.10.06.zip/download</guid>
+      <pubDate>Mon, 07 Oct 2019 00:52:04 UT</pubDate>
+      <description><![CDATA[/SCOWL/2019.10.06/scowl-2019.10.06.zip]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">31708268</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">text (Zip archive data)</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="application/zip; charset=binary" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2019.10.06/scowl-2019.10.06.zip/download" filesize="2699734"><media:hash algo="md5">099b1151fcfdae64dabfa3616f183b8d</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2019.10.06/README]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2019.10.06/README/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2019.10.06/README/download</guid>
+      <pubDate>Mon, 07 Oct 2019 00:52:04 UT</pubDate>
+      <description><![CDATA[/SCOWL/2019.10.06/README]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">31708266</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">text</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="text/plain; charset=utf-8" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2019.10.06/README/download" filesize="30560"><media:hash algo="md5">eacc772add61fcb3530fdc2df0e407b0</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2018.04.16/scowl-2018.04.16.tar.gz]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2018.04.16/scowl-2018.04.16.tar.gz/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2018.04.16/scowl-2018.04.16.tar.gz/download</guid>
+      <pubDate>Tue, 17 Apr 2018 02:18:42 UT</pubDate>
+      <description><![CDATA[/SCOWL/2018.04.16/scowl-2018.04.16.tar.gz]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">28091469</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">POSIX tar archive</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="application/x-gzip; charset=binary" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2018.04.16/scowl-2018.04.16.tar.gz/download" filesize="2545797"><media:hash algo="md5">00f469e82a067109d39f66463557575a</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2018.04.16/scowl-2018.04.16.zip]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2018.04.16/scowl-2018.04.16.zip/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2018.04.16/scowl-2018.04.16.zip/download</guid>
+      <pubDate>Tue, 17 Apr 2018 02:18:42 UT</pubDate>
+      <description><![CDATA[/SCOWL/2018.04.16/scowl-2018.04.16.zip]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">28091470</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">text (Zip archive data)</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="application/zip; charset=binary" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2018.04.16/scowl-2018.04.16.zip/download" filesize="2681298"><media:hash algo="md5">14b97ce29e5ed40ef5e277a12b72c11c</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2018.04.16/README]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2018.04.16/README/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2018.04.16/README/download</guid>
+      <pubDate>Tue, 17 Apr 2018 02:18:42 UT</pubDate>
+      <description><![CDATA[/SCOWL/2018.04.16/README]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">28091468</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">text</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="text/plain; charset=utf-8" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2018.04.16/README/download" filesize="30471"><media:hash algo="md5">88f760052a9778d49ddb3f3bbf3005ff</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2017.08.24/scowl-2017.08.24.tar.gz]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2017.08.24/scowl-2017.08.24.tar.gz/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2017.08.24/scowl-2017.08.24.tar.gz/download</guid>
+      <pubDate>Thu, 24 Aug 2017 19:53:13 UT</pubDate>
+      <description><![CDATA[/SCOWL/2017.08.24/scowl-2017.08.24.tar.gz]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">27097019</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">POSIX tar archive</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="application/x-gzip; charset=binary" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2017.08.24/scowl-2017.08.24.tar.gz/download" filesize="2543767"><media:hash algo="md5">1a057910bd93022011e078e43d292471</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2017.08.24/scowl-2017.08.24.zip]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2017.08.24/scowl-2017.08.24.zip/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2017.08.24/scowl-2017.08.24.zip/download</guid>
+      <pubDate>Thu, 24 Aug 2017 19:53:13 UT</pubDate>
+      <description><![CDATA[/SCOWL/2017.08.24/scowl-2017.08.24.zip]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">27097020</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">text (Zip archive data)</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="application/zip; charset=binary" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2017.08.24/scowl-2017.08.24.zip/download" filesize="2678768"><media:hash algo="md5">554500290a54fa0bff5905713d9001d5</media:hash></media:content>
+    </item>
+<item>
+      <title><![CDATA[/SCOWL/2017.08.24/README]]></title>
+      <link>https://sourceforge.net/projects/wordlist/files/SCOWL/2017.08.24/README/download</link>
+      <guid>https://sourceforge.net/projects/wordlist/files/SCOWL/2017.08.24/README/download</guid>
+      <pubDate>Thu, 24 Aug 2017 19:53:13 UT</pubDate>
+      <description><![CDATA[/SCOWL/2017.08.24/README]]></description>
+      <files:sf-file-id xmlns:files="https://sourceforge.net/api/files.rdf#">27097018</files:sf-file-id>
+      <files:extra-info xmlns:files="https://sourceforge.net/api/files.rdf#">text</files:extra-info>
+      <media:content xmlns:media="http://video.search.yahoo.com/mrss/" type="text/plain; charset=utf-8" url="https://sourceforge.net/projects/wordlist/files/SCOWL/2017.08.24/README/download" filesize="30504"><media:hash algo="md5">c041edfbeee9d6ae5e2e09265108c69d</media:hash></media:content>
+    </item>
+</channel>
+</rss>

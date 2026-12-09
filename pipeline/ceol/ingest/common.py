@@ -19,7 +19,8 @@ import urllib.request
 from datetime import date
 from pathlib import Path
 
-from ceol.grammar import (APOSTROPHE, CHARSET, LETTERS, classes, normalize)
+from ceol.grammar import (APOSTROPHE, CHARSET, LETTERS, SPACE, classes,
+                          normalize)
 
 REPO = Path(__file__).resolve().parents[2]
 CACHE = REPO / ".cache"
@@ -44,6 +45,26 @@ EOL_REPO = input_path("CEOL_EOL_REPO", "english-openlist")
 
 #: The installed NLTK WordNet archive (`CEOL_NLTK_WORDNET`).
 NLTK_WORDNET_ZIP = input_path("CEOL_NLTK_WORDNET", "nltk_data", "corpora", "wordnet.zip")
+
+#: The date each source's artifact was retrieved, by source id. A derived
+#: set's meta records it; where a source is not listed, the meta records the
+#: day of the run. The checkpoint command fills this from the registry, so a
+#: rebuild from archived files records the pin's date, not the rebuild's.
+RETRIEVED: dict[str, str] = {}
+
+
+def census_normalize(raw: str) -> str | None:
+    """The census's grammar: the CEOL grammar's no-space projection.
+
+    The C1 census and every derived set it wrote measure single-token
+    strings; spaced strings are the space census's (C-015). A string whose
+    key holds a space is therefore not form-valid here, which is exactly the
+    pre-C-015 grammar the census ran under (the no-space projection is
+    byte-identical to it: tests/test_no_space_projection.py).
+    """
+    key = normalize(raw)
+    return None if key is None or SPACE in key else key
+
 
 USER_AGENT = ("common-english-openlist/0.1 "
               "(https://github.com/ryanjosephkamp/common-english-openlist; "
@@ -110,7 +131,7 @@ def diagnose_reject(raw: str) -> str:
     if "’" in s:
         s = s.replace("’", APOSTROPHE)
     s = unicodedata.normalize("NFC", s.lower())
-    if s.endswith(APOSTROPHE) and normalize(s[:-1]) is not None:
+    if s.endswith(APOSTROPHE) and census_normalize(s[:-1]) is not None:
         return "trailing_apostrophe"
     if any(c not in CHARSET and unicodedata.category(c).startswith("L")
            for c in s) and not any(c.isdigit() for c in s):
@@ -121,7 +142,8 @@ def diagnose_reject(raw: str) -> str:
 class SourceCensus:
     """
     Accumulates one source's census: every raw entry goes through add(),
-    which normalizes under the CEOL grammar, tallies class flags for the
+    which normalizes under the census's grammar (census_normalize: the CEOL
+    grammar's single-token projection), tallies class flags for the
     survivors and reject reasons for the rest.
     """
 
@@ -135,7 +157,7 @@ class SourceCensus:
 
     def add(self, raw: str) -> str | None:
         self.entries_seen += 1
-        key = normalize(raw)
+        key = census_normalize(raw)
         if key is None:
             reason = diagnose_reject(raw)
             self.rejects[reason] = self.rejects.get(reason, 0) + 1
@@ -161,17 +183,19 @@ class SourceCensus:
         }
 
 
-def write_derived(source_id: str, words: set[str], *, meta: dict) -> dict:
+def write_derived(source_id: str, words: set[str], *, meta: dict,
+                  out_dir: Path | None = None) -> dict:
     """Sorted, hashed, meta beside it — the EOL determinism discipline."""
-    DERIVED_DIR.mkdir(parents=True, exist_ok=True)
-    out = DERIVED_DIR / f"{source_id}.txt"
+    out_dir = DERIVED_DIR if out_dir is None else Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{source_id}.txt"
     with open(out, "w", encoding="utf-8") as f:
         for w in sorted(words):
             f.write(w + "\n")
     meta = {**meta, "record_count": len(words),
             "derived_sha256": sha256_file(out),
-            "retrieved": date.today().isoformat()}
-    with open(DERIVED_DIR / f"{source_id}.meta.json", "w",
+            "retrieved": RETRIEVED.get(source_id, date.today().isoformat())}
+    with open(out_dir / f"{source_id}.meta.json", "w",
               encoding="utf-8") as f:
         json.dump(meta, f, indent=2, ensure_ascii=False)
     return meta

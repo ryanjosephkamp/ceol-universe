@@ -7,6 +7,13 @@
 #                      its draw and its floor per class into examples/;
 #                      prints its sizes
 #   make fixtures      rebuild site/fixtures and kit/fixtures from the release files
+#   make checkpoint CUT=YYYY-MM-DD   a new checkpoint (pipeline/checkpoint/): steps 0
+#                      to 11 into its own folder; resumes a stopped run; publishes nothing
+#   make checkpoint-reproduce   rebuild the pin of November 14, 2026 from its
+#                      archived inputs and hold every file to its recorded sha256
+#   make archive-sync  copy the files an archive root lacks (its pending list) once
+#                      it is mounted, re-hashed against the manifest
+#   make archive-registry   archive the registry's pinned files that no root holds yet
 #   make site          the site's tests and build, and the report's PDF (needs Node 22,
 #                      pnpm, and Chrome)
 #   make site-preview  the site built, its pages scanned, then uploaded as the
@@ -18,7 +25,8 @@
 
 PY ?= python3
 
-.PHONY: test figures links scan check link examples fixtures site site-preview site-production
+.PHONY: test figures links scan check link examples fixtures site site-preview site-production \
+	checkpoint checkpoint-reproduce archive-sync archive-registry
 
 test:
 	cd pipeline && $(PY) -m pytest -q -p no:cacheprovider -rs
@@ -44,6 +52,22 @@ examples:
 
 fixtures:
 	$(PY) tools/build_fixtures.py
+
+# the checkpoint command's settings (CEOL_PRIVATE_REGISTRY, CEOL_CHECKPOINTS,
+# CEOL_PREVIOUS_PIN, CEOL_PREVIOUS_HISTORY, CEOL_EOL_REPO, CEOL_PRIVATE,
+# CEOL_EVIDENCE_DIR) come from the environment: python3 -m checkpoint --help
+checkpoint:
+	@test -n "$(CUT)" || { echo "give the cut date: make checkpoint CUT=YYYY-MM-DD"; exit 2; }
+	cd pipeline && $(PY) -m checkpoint run --cut $(CUT)
+
+checkpoint-reproduce:
+	cd pipeline && $(PY) -m checkpoint reproduce
+
+archive-sync:
+	cd pipeline && $(PY) -m checkpoint archive-sync
+
+archive-registry:
+	cd pipeline && $(PY) -m checkpoint archive-registry
 
 site:
 	cd site && pnpm install --frozen-lockfile && pnpm test && pnpm build

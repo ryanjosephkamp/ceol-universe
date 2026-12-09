@@ -1,0 +1,74 @@
+{
+ "info": {
+  "name": "wordfreq",
+  "version": "3.1.1"
+ },
+ "releases": {
+  "3.0.3": [
+   {
+    "filename": "wordfreq-3.0.3-py3-none-any.whl",
+    "upload_time": "2022-10-25T18:25:38",
+    "size": 56834203,
+    "yanked": false,
+    "url": "https://files.pythonhosted.org/packages/65/00/ecb867f849134fbe5a867e5e56fbced54606b6105106e91eda54fb66fb3e/wordfreq-3.0.3-py3-none-any.whl",
+    "digests": {
+     "sha256": "39a32ed326d99260cdeb24b427f8aba3d979501bfc1057bfeb7140cd7e0f9bf6"
+    }
+   },
+   {
+    "filename": "wordfreq-3.0.3.tar.gz",
+    "upload_time": "2022-10-25T18:25:44",
+    "size": 56848979,
+    "yanked": false,
+    "url": "https://files.pythonhosted.org/packages/ef/13/c6bad965fc32f1388694fff1cf4f16f46a4ce552604ba3f46db006cbcc5b/wordfreq-3.0.3.tar.gz",
+    "digests": {
+     "sha256": "98ddabbf1a48389769b2599bbeb5330e35e536f89ca0423ac27419017ebc99d5"
+    }
+   }
+  ],
+  "3.1.0": [
+   {
+    "filename": "wordfreq-3.1.0-py3-none-any.whl",
+    "upload_time": "2023-11-21T23:05:26",
+    "size": 56834549,
+    "yanked": false,
+    "url": "https://files.pythonhosted.org/packages/f3/fd/593a343bb9409fc6a079358ecbc6571230aef846990623537efabef2a00a/wordfreq-3.1.0-py3-none-any.whl",
+    "digests": {
+     "sha256": "22d664987e761a2b9b9fdeebade002fb8a81ddb5c42ef82fa2c764ff2f58ee7b"
+    }
+   },
+   {
+    "filename": "wordfreq-3.1.0.tar.gz",
+    "upload_time": "2023-11-21T23:05:31",
+    "size": 56846595,
+    "yanked": false,
+    "url": "https://files.pythonhosted.org/packages/94/20/17fc6c05d40fb8056404a9d182d604bacb8f48b129323946e5d8eb28a2f1/wordfreq-3.1.0.tar.gz",
+    "digests": {
+     "sha256": "a4d45ee17166b8e752782462e4b319781704c1c169a060974a41c1e1ca33aa05"
+    }
+   }
+  ],
+  "3.1.1": [
+   {
+    "filename": "wordfreq-3.1.1-py3-none-any.whl",
+    "upload_time": "2023-11-21T23:09:07",
+    "size": 56834549,
+    "yanked": false,
+    "url": "https://files.pythonhosted.org/packages/24/61/62835c475d69872d30689f284497853fe33fe1d6dd18f57346d13305861d/wordfreq-3.1.1-py3-none-any.whl",
+    "digests": {
+     "sha256": "4b1c6ecffc6198be3396d5cf871c4423ca71c907c231348d352dd54d62b97473"
+    }
+   },
+   {
+    "filename": "wordfreq-3.1.1.tar.gz",
+    "upload_time": "2023-11-21T23:09:12",
+    "size": 56846562,
+    "yanked": false,
+    "url": "https://files.pythonhosted.org/packages/4c/cd/9581ff0ea2c581012d0caae4bba024f3ff6b46e030a55ddec1ce545e2caf/wordfreq-3.1.1.tar.gz",
+    "digests": {
+     "sha256": "7943098975f25c2a70e1151ee5a62083b14a5f86f6cc5703cc9526f716ceb408"
+    }
+   }
+  ]
+ }
+}

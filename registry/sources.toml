@@ -1,0 +1,369 @@
+# The source registry of the CEOL Universe (docs/UPKEEP.md §5).
+#
+# One table per source. `id` is stable and never renamed; `name` may change.
+# Each `[[source.pin]]` records one pinned version of the source: the
+# provider's own version string, verbatim; its release date; the date the
+# project retrieved it; and each file's sha256, size, and the provider's own
+# checksum where it publishes one. `archive_path` is the file's path inside
+# every archive root; the roots themselves, and which of them still lack a
+# copy, are kept on the machine that holds them, never here.
+#
+# A withheld source is named here with its status only. Its pins, file names,
+# and where its files come from are in the private overlay
+# (`CEOL_PRIVATE_REGISTRY`, file `withheld.toml`), which the loader merges in
+# where it is present.
+#
+# The first pins below are those of the pin of November 14, 2026 (v2.1), read
+# from its derived sets' metas and the archive's manifest;
+# pipeline/tests/test_checkpoint_registry.py holds them to both.
+
+schema = 1
+
+[[source]]
+id = "wiktionary_english"
+name = "English Wiktionary"
+kind = "panel"
+family = "wiktionary"
+status = "active"
+cadence = "monthly"
+resolve = "wikimedia_run"
+dump_file = "pages-articles.xml.bz2"
+license = "CC BY-SA 4.0 and GFDL, under the Wikimedia Terms of Use (https://en.wiktionary.org/wiki/Wiktionary:Copyrights)"
+derived = ["wiktionary_english"]
+
+[[source.pin]]
+version = "20260801"
+release_date = 2026-08-04
+retrieved = 2026-08-20
+archived = 2026-12-05
+[[source.pin.files]]
+name = "enwiktionary-20260801-pages-articles.xml.bz2"
+sha256 = "a0db4eeaea5e6b9940e21ea143eaecf93195610888d345333ae560b9a15527d1"
+bytes = 1622726291
+provider_checksum = "sha1:8003fa93b4120abe8d6a4630f4e6b1b11203a8f5"
+archive_path = "wiktionary/enwiktionary-20260801/enwiktionary-20260801-pages-articles.xml.bz2"
+
+[[source]]
+id = "wiktionary_titles"
+name = "English Wiktionary all-titles list (namespace 0)"
+kind = "screen"
+family = "wiktionary"
+status = "active"
+cadence = "monthly"
+resolve = "wikimedia_run"
+dump_file = "all-titles-in-ns0.gz"
+license = "CC BY-SA 4.0 and GFDL, under the Wikimedia Terms of Use (https://en.wiktionary.org/wiki/Wiktionary:Copyrights)"
+derived = ["wiktionary_titles"]
+
+[[source.pin]]
+version = "20260801"
+release_date = 2026-08-04
+retrieved = 2026-08-20
+archived = 2026-12-05
+[[source.pin.files]]
+name = "enwiktionary-20260801-all-titles-in-ns0.gz"
+sha256 = "468b58bc03f0d8e69b7df0c90c2ac3841be288acd5afe3b052939d70e44d633c"
+bytes = 27792989
+provider_checksum = "sha1:66e6c4c00b5d4fcef05c4a4dc657d40f39fd8479"
+archive_path = "wiktionary/enwiktionary-20260801/enwiktionary-20260801-all-titles-in-ns0.gz"
+
+[[source]]
+id = "hunspell_en_US"
+name = "LibreOffice en_US hunspell dictionary"
+kind = "panel"
+family = "scowl"
+status = "active"
+cadence = "irregular"
+resolve = "libreoffice_commit"
+locale = "en_US"
+license = "the SCOWL-derived terms in the dictionary's README (NOTICES, the SCOWL section)"
+derived = ["hunspell_en_US"]
+
+[[source.pin]]
+version = "f2ff99058268502bdcf4cad25c1ca2935ad8aa7d"
+release_date = 2026-07-27
+retrieved = 2026-08-20
+archived = 2026-12-05
+[[source.pin.files]]
+name = "en_US.dic"
+role = "dic"
+sha256 = "f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647"
+bytes = 551762
+archive_path = "lists-2026-08/en_US.dic"
+[[source.pin.files]]
+name = "en_US.aff"
+role = "aff"
+sha256 = "e746c882dd6f303c2c46e7452804b9201115a6942cfeb15f18f8edf774d2e24e"
+bytes = 3205
+archive_path = "lists-2026-08/en_US.aff"
+
+[[source]]
+id = "hunspell_en_GB"
+name = "LibreOffice en_GB hunspell dictionary"
+kind = "panel"
+family = "independent"
+status = "active"
+cadence = "irregular"
+resolve = "libreoffice_commit"
+locale = "en_GB"
+license = "the terms in the dictionary's README (NOTICES, the en_GB section)"
+derived = ["hunspell_en_GB"]
+
+[[source.pin]]
+version = "f2ff99058268502bdcf4cad25c1ca2935ad8aa7d"
+release_date = 2026-07-27
+retrieved = 2026-08-20
+archived = 2026-12-05
+[[source.pin.files]]
+name = "en_GB.dic"
+role = "dic"
+sha256 = "04e90f34f5263bf26780e9c4a442e9ad16584e227af49ddd1b3b21b01df5b29c"
+bytes = 1230571
+archive_path = "lists-2026-08/en_GB.dic"
+[[source.pin.files]]
+name = "en_GB.aff"
+role = "aff"
+sha256 = "0fd6ed120ef28957847d98ba5149b117e27116cf81b5aa36208453f6755a36fd"
+bytes = 44158
+archive_path = "lists-2026-08/en_GB.aff"
+
+[[source]]
+id = "hunspell_en_CA"
+name = "LibreOffice en_CA hunspell dictionary"
+kind = "panel"
+family = "scowl"
+status = "active"
+cadence = "irregular"
+resolve = "libreoffice_commit"
+locale = "en_CA"
+license = "the SCOWL-derived terms in the dictionary's README (NOTICES, the SCOWL section)"
+derived = ["hunspell_en_CA"]
+
+[[source.pin]]
+version = "f2ff99058268502bdcf4cad25c1ca2935ad8aa7d"
+release_date = 2026-07-27
+retrieved = 2026-08-20
+archived = 2026-12-05
+[[source.pin.files]]
+name = "en_CA.dic"
+role = "dic"
+sha256 = "53096689870246a78fa408b1e7a8c49bc140bd466a84a384cfb509445fff7173"
+bytes = 551583
+archive_path = "lists-2026-08/en_CA.dic"
+[[source.pin.files]]
+name = "en_CA.aff"
+role = "aff"
+sha256 = "e746c882dd6f303c2c46e7452804b9201115a6942cfeb15f18f8edf774d2e24e"
+bytes = 3205
+archive_path = "lists-2026-08/en_CA.aff"
+
+[[source]]
+id = "hunspell_en_AU"
+name = "LibreOffice en_AU hunspell dictionary"
+kind = "panel"
+family = "scowl"
+status = "active"
+cadence = "irregular"
+resolve = "libreoffice_commit"
+locale = "en_AU"
+license = "the SCOWL-derived terms in the dictionary's README (NOTICES, the SCOWL section)"
+derived = ["hunspell_en_AU"]
+
+[[source.pin]]
+version = "f2ff99058268502bdcf4cad25c1ca2935ad8aa7d"
+release_date = 2026-07-27
+retrieved = 2026-08-20
+archived = 2026-12-05
+[[source.pin.files]]
+name = "en_AU.dic"
+role = "dic"
+sha256 = "aa07c46571f306b79fc1bc534357ed357af15687381b26f891ba66e8a2caed89"
+bytes = 554336
+archive_path = "lists-2026-08/en_AU.dic"
+[[source.pin.files]]
+name = "en_AU.aff"
+role = "aff"
+sha256 = "e746c882dd6f303c2c46e7452804b9201115a6942cfeb15f18f8edf774d2e24e"
+bytes = 3205
+archive_path = "lists-2026-08/en_AU.aff"
+
+[[source]]
+id = "scowl"
+name = "SCOWL (Spell Checker Oriented Word Lists)"
+kind = "panel"
+family = "scowl"
+status = "active"
+cadence = "irregular"
+resolve = "scowl_release"
+license = "the terms in SCOWL's README (NOTICES, the SCOWL section)"
+derived = ["scowl", "scowl_tiers_ceol"]
+notes = "Its successor is the English Speller Database; adopting it is a new source (docs/UPKEEP.md §5.1)."
+
+[[source.pin]]
+version = "2020.12.07"
+release_date = 2020-12-07
+retrieved = 2026-08-20
+archived = 2026-12-05
+[[source.pin.files]]
+name = "scowl-2020.12.07.tar.gz"
+sha256 = "5587667caa20c4891390c2d42dbb4d5c4c3f41bee77af1457ece3ba23fb859cc"
+bytes = 2569810
+archive_path = "lists-2026-08/scowl-2020.12.07.tar.gz"
+
+[[source]]
+id = "wordnet"
+name = "WordNet 3.0 (Princeton University), as nltk distributes it"
+kind = "panel"
+family = "independent"
+status = "frozen"
+cadence = "none"
+resolve = "frozen"
+license = "the WordNet 3.0 license (NOTICES, the WordNet section)"
+derived = ["wordnet"]
+notes = "Princeton WordNet does not change. Open English WordNet would be a new source (docs/UPKEEP.md §5.1)."
+
+[[source.pin]]
+version = "3.0"
+retrieved = 2026-08-20
+archived = 2026-12-05
+[[source.pin.files]]
+name = "wordnet-3.0-nltk.zip"
+sha256 = "cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59"
+bytes = 10775600
+archive_path = "lists-2026-08/wordnet-3.0-nltk.zip"
+
+[[source]]
+id = "enable1"
+name = "ENABLE"
+kind = "panel"
+family = "independent"
+status = "frozen"
+cadence = "none"
+resolve = "frozen"
+license = "public domain (NOTICES, the ENABLE section)"
+derived = ["enable1"]
+notes = "A fixed list with no later release."
+
+[[source.pin]]
+version = "sha256:3f16130220645692ed49c7134e24a18504c2ca55b3c012f7290e3e77c63b1a89"
+retrieved = 2026-08-20
+archived = 2026-12-05
+[[source.pin.files]]
+name = "enable1.txt"
+sha256 = "3f16130220645692ed49c7134e24a18504c2ca55b3c012f7290e3e77c63b1a89"
+bytes = 1743363
+archive_path = "lists-2026-08/enable1.txt"
+
+[[source]]
+id = "wordfreq"
+name = "wordfreq (Robyn Speer)"
+kind = "corpus"
+family = "independent"
+status = "active"
+cadence = "irregular"
+resolve = "pypi"
+package = "wordfreq"
+license = "Apache 2.0, with data under CC BY-SA 4.0 (NOTICES, the wordfreq section)"
+derived = ["wordfreq"]
+
+[[source.pin]]
+version = "3.1.1"
+release_date = 2023-11-21
+retrieved = 2026-08-20
+[[source.pin.files]]
+name = "wordfreq-3.1.1-py3-none-any.whl"
+sha256 = "4b1c6ecffc6198be3396d5cf871c4423ca71c907c231348d352dd54d62b97473"
+bytes = 56834549
+provider_checksum = "sha256:4b1c6ecffc6198be3396d5cf871c4423ca71c907c231348d352dd54d62b97473"
+url = "https://files.pythonhosted.org/packages/24/61/62835c475d69872d30689f284497853fe33fe1d6dd18f57346d13305861d/wordfreq-3.1.1-py3-none-any.whl"
+archive_path = "pypi/wordfreq-3.1.1/wordfreq-3.1.1-py3-none-any.whl"
+
+[[source]]
+id = "google_books"
+name = "Google Books Ngram corpus, English 1-grams"
+kind = "corpus"
+family = "independent"
+status = "frozen"
+cadence = "none"
+resolve = "frozen"
+license = "CC BY 3.0 (NOTICES, the Google Books section)"
+derived = ["google_books_ceol"]
+notes = "Streamed, not archived: the pin keeps its per-string aggregate (google_books_1grams_ceol.parquet) and the shards' hashes."
+
+[[source.pin]]
+version = "20200217"
+release_date = 2020-02-17
+retrieved = 2026-08-20
+
+[[source]]
+id = "english_openlist"
+name = "English OpenList"
+kind = "panel"
+family = "english-openlist"
+status = "active"
+cadence = "irregular"
+resolve = "pinned"
+license = "MIT for the maintainer's contribution; its sources keep their own terms (NOTICES, the English OpenList section)"
+notes = "The pin reads its lists at one revision; moving to another revision is a decision, never automatic."
+
+[[source.pin]]
+version = "c550751eedcfff1be1fb907411064f09d42cce56"
+release_date = 2026-11-14
+retrieved = 2026-11-14
+
+# The withheld sources (D-010): named with their status only.
+
+[[source]]
+id = "web2"
+name = "Webster's Second, the word list (web2)"
+kind = "panel"
+family = "webster-1934"
+status = "withheld"
+cadence = "none"
+resolve = "frozen"
+license = "withheld (D-010)"
+derived = ["web2"]
+
+[[source]]
+id = "web2a"
+name = "Webster's Second, the compound list (web2a)"
+kind = "panel"
+family = "webster-1934"
+status = "withheld"
+cadence = "none"
+resolve = "frozen"
+license = "withheld (D-010)"
+derived = ["web2a"]
+
+[[source]]
+id = "nwl2023"
+name = "NWL2023"
+kind = "comparison"
+family = "tournament"
+status = "withheld"
+cadence = "none"
+resolve = "manual"
+license = "withheld (D-010)"
+derived = ["nwl2023"]
+
+[[source]]
+id = "csw21"
+name = "CSW21"
+kind = "comparison"
+family = "tournament"
+status = "withheld"
+cadence = "none"
+resolve = "manual"
+license = "withheld (D-010)"
+derived = ["csw21"]
+
+[[source]]
+id = "sowpods_legacy"
+name = "SOWPODS"
+kind = "comparison"
+family = "tournament"
+status = "withheld"
+cadence = "none"
+resolve = "manual"
+license = "withheld (D-010)"
+derived = ["sowpods_legacy"]

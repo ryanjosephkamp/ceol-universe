@@ -90,7 +90,7 @@ def ingest_scowl_tiers() -> dict:
     url, sha, eol_rel = PINS["scowl"]
     path = resolve_artifact("scowl-2020.12.07.tar.gz", url=url, sha256=sha,
                             eol_relative=eol_rel)
-    from ceol.grammar import normalize
+    from .common import census_normalize as normalize
 
     tier: dict[str, int] = {}
     with tarfile.open(path, "r:gz") as tar:
