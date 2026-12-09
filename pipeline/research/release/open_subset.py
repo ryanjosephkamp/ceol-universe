@@ -502,15 +502,29 @@ def notice_sections() -> tuple[dict, ...]:
     scowl = pin_sources.version("scowl")
     dump = pin_sources.pinned_file("wiktionary_english")
     month = pin_sources.month_year(pin_sources.run_date("wiktionary_english"))
+    spaced = pin_sources.spaced_rows()
+    if spaced["sha256"] == dump["sha256"]:
+        wiktionary = ("The fields `wiktionary_english`, `wk_proper_noun`, and "
+                      "`wk_flags`, the name `wiktionary_english` in `listed_by`, "
+                      "and the listing of the multiword rows, are derived from "
+                      f"the English Wiktionary's pages-articles dump of {month} "
+                      f"(the file with sha256 `{dump['sha256']}`; "
+                      "https://dumps.wikimedia.org/enwiktionary/).")
+    else:
+        # a checkpoint keeps the previous pin's multiword rows
+        wiktionary = ("The fields `wiktionary_english`, `wk_proper_noun`, and "
+                      "`wk_flags`, and the name `wiktionary_english` in "
+                      "`listed_by`, are derived from the English Wiktionary's "
+                      f"pages-articles dump of {month} (the file with sha256 "
+                      f"`{dump['sha256']}`), and the listing of the multiword "
+                      "rows from its pages-articles dump of "
+                      f"{pin_sources.month_year(pin_sources.spaced_run_date())} "
+                      f"(the file with sha256 `{spaced['sha256']}`; "
+                      "https://dumps.wikimedia.org/enwiktionary/).")
     return (
         {"heading": "## The English Wiktionary",
          "lead": N.wiktionary_lead(),
-         "new": ("The fields `wiktionary_english`, `wk_proper_noun`, and "
-                 "`wk_flags`, the name `wiktionary_english` in `listed_by`, and "
-                 "the listing of the multiword rows, are derived from the "
-                 f"English Wiktionary's pages-articles dump of {month} (the "
-                 f"file with sha256 `{dump['sha256']}`; "
-                 "https://dumps.wikimedia.org/enwiktionary/)."),
+         "new": wiktionary,
          "drop": "The channel label `eol:dictionary-api:free-dictionary`"},
         {"heading": "## WordNet 3.0 (Princeton University)",
          "lead": ("The fields `wordnet`, `wn_instance`, and `wn_capitalized`, "
@@ -682,8 +696,7 @@ def card_values(rec: dict) -> dict[str, str]:
         "wn_gap": fmt(rec["outside"]["wordnet_not_rows"]),
         "others_gap": others_gap(rec["outside"]),
         # the sources' versions, as the version's NOTICES names them
-        "wiktionary_dump": "the Wikimedia pages-articles dump of " +
-        pin_sources.month_year(pin_sources.run_date("wiktionary_english")),
+        "wiktionary_dump": wiktionary_dumps(),
         "scowl_archive": "the " + pin_sources.us_date(dt.date(
             *map(int, pin_sources.version("scowl").split(".")))) + " archive",
         "left_out_listed": fmt(rec["version"]["listed_not_open"]),
@@ -699,6 +712,16 @@ def card_values(rec: dict) -> dict[str, str]:
     v["notices_bytes"] = fmt(rec["documents"]["NOTICES.md"]["bytes"])
     v["notices_sha256"] = rec["documents"]["NOTICES.md"]["sha256"]
     return v
+
+
+def wiktionary_dumps() -> str:
+    """The Wiktionary dumps the card's table of sources names."""
+    month = pin_sources.month_year(pin_sources.run_date("wiktionary_english"))
+    spaced = pin_sources.month_year(pin_sources.spaced_run_date())
+    if spaced == month:
+        return f"the Wikimedia pages-articles dump of {month}"
+    return (f"the Wikimedia pages-articles dumps of {month}, and of {spaced} "
+            "for the multiword rows")
 
 
 def others_gap(outside: dict) -> str:

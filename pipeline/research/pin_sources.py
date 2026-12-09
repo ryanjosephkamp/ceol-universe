@@ -99,14 +99,34 @@ def month_year(day: dt.date) -> str:
     return f"{MONTHS[day.month - 1]} {day.year}"
 
 
+def _run_date(source_id: str, value: str) -> dt.date:
+    digits = value.replace("-", "")
+    if len(digits) != 8 or not digits.isdigit():
+        raise ValueError(f"{source_id}: version {digits!r} is not a run date")
+    return dt.date(int(digits[:4]), int(digits[4:6]), int(digits[6:]))
+
+
 def run_date(source_id: str = "wiktionary_english",
              path: Path | None = None) -> dt.date:
     """The date of the Wikimedia run a Wiktionary source's version names:
     `20260801` or `2026-08-01`."""
-    digits = version(source_id, path).replace("-", "")
-    if len(digits) != 8 or not digits.isdigit():
-        raise ValueError(f"{source_id}: version {digits!r} is not a run date")
-    return dt.date(int(digits[:4]), int(digits[4:6]), int(digits[6:]))
+    return _run_date(source_id, version(source_id, path))
+
+
+def spaced_rows(path: Path | None = None) -> dict:
+    """The Wiktionary run the spaced rows' listing was derived from, and
+    its dump's sha256. A checkpoint keeps the previous pin's spaced rows, so
+    it records that pin's run (`spaced_rows`); otherwise it is the run the
+    single-word fields read."""
+    src = source("wiktionary_english", path)
+    if "spaced_rows" in src:
+        return src["spaced_rows"]
+    return {"version": src["version"],
+            "sha256": pinned_file("wiktionary_english", path=path)["sha256"]}
+
+
+def spaced_run_date(path: Path | None = None) -> dt.date:
+    return _run_date("wiktionary_english", spaced_rows(path)["version"])
 
 
 def main() -> int:

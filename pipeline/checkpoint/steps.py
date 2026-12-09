@@ -595,7 +595,20 @@ def pin_sources_record(ctx: Context) -> dict:
             entry["files"] = [{"name": f["name"], "sha256": f["sha256"],
                                "role": f.get("role")} for f in files]
         sources[source.id] = entry
+    if "wiktionary_english" in sources:
+        # the spaced rows and their listing are the previous pin's (step 6
+        # carries its space census), so the run they were read from is too
+        sources["wiktionary_english"]["spaced_rows"] = previous_spaced_rows(ctx)
     return {"checkpoint": ctx.ckpt.cut.isoformat(), "sources": sources}
+
+
+def previous_spaced_rows(ctx: Context) -> dict:
+    """The Wiktionary run the previous pin's spaced rows were derived from:
+    its own record's, where it was a checkpoint, else the pin of November
+    14, 2026's (research/pin_sources.py)."""
+    from research import pin_sources
+    previous = Path(ctx.previous_pin) / "pin_sources.json"
+    return pin_sources.spaced_rows(previous)
 
 
 def _start_space_census(ctx: Context, ws: Workspace, dump: Path, sha: str):
@@ -791,6 +804,11 @@ def step_pin_release(ctx: Context) -> list[Path]:
                                 "measured; step 6 must run again on them")
     for version in RELEASES:
         rel = ws.data / "release" / f"ceol-universe-{version}"
+        if ctx.mode == "run":
+            # the version's NOTICES name the versions this cut read
+            # (pin_sources.json); a reproduction ships the committed file
+            ws.run(f"08-notices-{version}", "research.release.notices",
+                   "--version", version)
         # a folder a stopped run left is rebuilt, never read
         replace = ("--replace",) if rel.exists() else ()
         ws.run(f"08-release-{version}", "research.release.build_release",

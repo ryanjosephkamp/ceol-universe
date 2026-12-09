@@ -74,7 +74,8 @@ def test_step_4_records_the_versions_and_files_the_cut_read(tmp_path):
          "name": "moved-2.txt", "role": None, "sha256": "1" * 64},
         {"source": "hidden", "version": "2", "retrieved": "2027-08-01",
          "name": "hidden-2.txt", "role": None, "sha256": "2" * 64}]})
-    ctx = S.Context(ckpt=ck, mode="run", registry=reg, log=lambda *_: None)
+    ctx = S.Context(ckpt=ck, mode="run", registry=reg, log=lambda *_: None,
+                    previous_pin=tmp_path / "previous")
     rec = S.pin_sources_record(ctx)
     assert rec["checkpoint"] == "2027-08-01"
     assert set(rec["sources"]) == {"held", "moved"}
@@ -102,3 +103,62 @@ def test_an_own_list_gets_a_meta_naming_the_list_it_stands_in_for(tmp_path):
     assert meta["derived_sha256"] == got["derived_sha256"]
     assert meta["openlist_derived_sha256"] == "f" * 64
     assert json.loads(openlist.read_text()) == {"derived_sha256": "f" * 64}
+
+
+def test_the_spaced_rows_are_the_previous_pin_s_run(tmp_path):
+    absent = tmp_path / "pin_sources.json"
+    nov14 = P.spaced_rows(absent)
+    assert nov14 == {"version": "20260801",
+                     "sha256": P.pinned_file("wiktionary_english",
+                                             path=absent)["sha256"]}
+    path = tmp_path / "cut.json"
+    path.write_text(json.dumps({"checkpoint": "2026-12-05", "sources": {
+        "wiktionary_english": {"version": "20261201", "spaced_rows": nov14,
+                               "files": [{"name": "d", "sha256": "ab" * 32,
+                                          "role": None}]}}}))
+    assert P.spaced_run_date(path) == dt.date(2026, 8, 1)
+    assert P.run_date("wiktionary_english", path) == dt.date(2026, 12, 1)
+
+
+def test_the_notices_name_the_run_of_the_spaced_rows_apart(tmp_path, monkeypatch):
+    from research.release import notices as N
+    from research.release import open_subset as O
+    record = P.record(tmp_path / "absent.json")
+    spaced = P.spaced_rows(tmp_path / "absent.json")
+    for sid in ("wiktionary_english", "wiktionary_titles"):
+        record["sources"][sid]["version"] = "20261201"
+    record["sources"]["wiktionary_english"]["files"][0]["sha256"] = "ab" * 32
+    record["sources"]["wiktionary_english"]["spaced_rows"] = spaced
+    record["checkpoint"] = "2026-12-05"
+    path = tmp_path / "pin_sources.json"
+    path.write_text(json.dumps(record))
+    monkeypatch.setattr(P, "RECORD", path)
+    lead = N.wiktionary_lead()
+    assert "all-titles list of the run of December 1, 2026, and the listing " \
+           "of the spaced rows from its pages-articles dump of the run of " \
+           "August 1, 2026 (" in lead
+    wk = O.notice_sections()[0]
+    assert wk["lead"] == lead
+    assert f"dump of December 2026 (the file with sha256 `{'ab' * 32}`)" in wk["new"]
+    assert f"dump of August 2026 (the file with sha256 `{spaced['sha256']}`;" in wk["new"]
+    assert O.wiktionary_dumps() == ("the Wikimedia pages-articles dumps of "
+                                    "December 2026, and of August 2026 for the "
+                                    "multiword rows")
+    assert O.built_on() == "2026-12-05"
+
+
+def test_step_4_records_the_run_of_the_carried_spaced_rows(tmp_path):
+    from checkpoint import steps as S
+    from checkpoint.layout import Checkpoint
+    ck = Checkpoint(tmp_path, dt.date(2026, 12, 5))
+    ctx = S.Context(ckpt=ck, mode="run", registry=None, log=lambda *_: None,
+                    previous_pin=tmp_path / "previous")
+    # a previous pin without a record of its own is the pin of November 14
+    assert S.previous_spaced_rows(ctx)["version"] == "20260801"
+    (tmp_path / "previous").mkdir()
+    (tmp_path / "previous" / "pin_sources.json").write_text(json.dumps({
+        "checkpoint": "2027-06-01", "sources": {"wiktionary_english": {
+            "version": "20270501", "files": [],
+            "spaced_rows": {"version": "20260801", "sha256": "cd" * 32}}}}))
+    assert S.previous_spaced_rows(ctx) == {"version": "20260801",
+                                           "sha256": "cd" * 32}

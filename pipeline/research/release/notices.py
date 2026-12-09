@@ -71,14 +71,21 @@ def wiktionary_lead() -> str:
     read (the open subset quotes it as the section's lead-in)."""
     english = pin_sources.run_date("wiktionary_english")
     titles = pin_sources.run_date("wiktionary_titles")
+    spaced = pin_sources.spaced_run_date()
     runs = (f"pages-articles dump and all-titles list of the run of "
             f"{pin_sources.us_date(english)}" if english == titles else
             f"pages-articles dump of the run of {pin_sources.us_date(english)} "
             f"and all-titles list of the run of {pin_sources.us_date(titles)}")
-    return ("The fields `wiktionary_english`, `wikt_title_screen`, "
-            "`wikt_title_any`, `wk_proper_noun`, and `wk_flags`, and the "
-            "listing of the spaced rows, are derived from the English "
-            f"Wiktionary's {runs} (https://dumps.wikimedia.org/enwiktionary/).")
+    fields = ("The fields `wiktionary_english`, `wikt_title_screen`, "
+              "`wikt_title_any`, `wk_proper_noun`, and `wk_flags`")
+    where = "(https://dumps.wikimedia.org/enwiktionary/)"
+    if spaced == english:
+        return (f"{fields}, and the listing of the spaced rows, are derived "
+                f"from the English Wiktionary's {runs} {where}.")
+    # a checkpoint keeps the previous pin's spaced rows, and their listing
+    return (f"{fields} are derived from the English Wiktionary's {runs}, and "
+            "the listing of the spaced rows from its pages-articles dump of "
+            f"the run of {pin_sources.us_date(spaced)} {where}.")
 
 
 def scowl_heading() -> str:
