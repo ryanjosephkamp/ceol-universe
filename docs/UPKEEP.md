@@ -68,6 +68,8 @@ The registry (planned) is 1 file listing every source: its id, name, kind, famil
 5. **Measure it against every row.** Its strings that the universe lacks enter as new candidates, through the grammar and with the source as their intake channel.
 6. **Record it** in the registry, in the decision record, and in the NOTICES file, then build the next version.
 
+The [CEOL Multiverse](https://huggingface.co/datasets/ryanjosephkamp/ceol-multiverse), the maintainer's own plain list of this universe's candidate strings and others, is never a source, in any version.
+
 ### 5.2 Removing or withholding a source
 
 For a takedown request, a license finding, or the maintainer's ruling:
